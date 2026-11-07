@@ -1,0 +1,16 @@
+{
+  "name": "event-booking-system",
+  "version": "1.0.0",
+  "description": "A simple event booking system",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "demo": "node index.js",
+    "benchmark": "node benchmark-lookup.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+
+}
