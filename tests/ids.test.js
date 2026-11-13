@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert";
 
 // Import the ID and booking reference generators from the parent folder.
-import{ newId, newReference } from "../src/ids.js";
+import{ newId, newReference } from "../src/domain/ids.js";
 
 // Check that separate calls generate different IDs.
 test("newId generates unique IDs", () => {

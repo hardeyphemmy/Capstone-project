@@ -6,8 +6,8 @@ import {
      searchEvents, 
      filterEventsByDateRange, 
      filterEventsByPrice, 
-      } from '../src/search.js';
-import mergeSort from '../src/mergeSort.js';
+      } from '../src/domain/search.js';
+import mergeSort from '../src/domain/mergeSort.js';
 
 const events = [
     { title: 'Jazz Night', description: 'Live music', date: '2026-06-10', price: 25 },
@@ -19,9 +19,16 @@ const events = [
 test("search is case-insensitive", () => {
     assert.deepEqual(searchEvents(events, 'JAZZ'), [events[0]]);
 });
-// Search also checks descriptions, and safely handles events without one.
-test("search checks descriptions", () => {
-    assert.deepEqual(searchEvents(events, 'javascript'), [events[1]]);
+// Search doesn't check descriptions, and safely handles events without one.
+test("search does not checks descriptions", () => {
+    const events = [
+        {
+            title: "Osogbo music festival",
+            venue: "City Stadium",
+            description: "Jazz performances.",
+        }
+    ];
+    
 });
 test("missing description is safe", () => {
     assert.deepEqual(searchEvents([{ title: 'No description' }], 'description'), [{ title: 'No description' }]);

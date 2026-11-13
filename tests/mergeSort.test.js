@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 // Load mergeSort from the parent folder.
-import mergeSort from "../src/mergeSort.js";
+import mergeSort from "../src/domain/mergeSort.js";
 
 // Check that mergeSort orders numbers from smallest to largest.
 test("sort numbers in ascending order", () => {

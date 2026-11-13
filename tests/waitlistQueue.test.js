@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 // Import the Queue class from the parent folder.
-import Queue from "../src/waitlist.js";
+import Queue from "../src/domain/waitlist.js";
 
 // Check that enqueue adds items and updates the queue size.
 test("enqueue adds items to the queue", () => {
