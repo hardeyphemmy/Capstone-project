@@ -76,7 +76,7 @@ Help implement ticket booking with quantity validation, capacity checks and book
 Provided guidance on validating booking quantities, checking available tickets and ensuring failed bookings do not change inventory.
 
 **What was wrong or needed improvement:**  
-The booking object initially did not contain the expected total-price property. The failed-booking test also needed to verify that inventory and booking records remained unchanged.
+The booking object initially did not contain the expected total price property. The failed booking test also needed to verify that inventory and booking records remained unchanged.
 
 **Changes I made:**  
 Added `totalPriceKobo` to the booking object. Ensured that available ticket inventory is updated only after validation succeeds. Added tests for invalid quantities, sold-out events and failed bookings that must not modify inventory.
@@ -95,7 +95,7 @@ Provided examples of testing successful operations, validation errors, edge case
 Some tests initially failed because of incorrect import paths, missing properties and syntax errors.
 
 **Changes I made:**  
-Corrected import paths, fixed the booking total-price property and resolved syntax errors. Added automated tests for event creation, ticket tiers, publishing, searching, sorting and booking.
+Corrected import paths, fixed the booking total price property and resolved syntax errors. Added automated tests for event creation, ticket tiers, publishing, searching, sorting and booking.
 
 ---
 
@@ -118,3 +118,83 @@ During Build 2, I learned how to:
 **Final test result:** To be updated after running the complete test suite.
 
 **Personal responsibility:** I reviewed the AI-generated suggestions, corrected errors and tested the implementation to understand how the code works.
+
+# AI Usage Log – Build 3
+
+## 1. AI Tools Used
+
+- ChatGPT (OpenAI)
+
+## 2. Areas Where AI Assisted
+
+ChatGPT was used as a learning and development assistant throughout Build 3.
+
+The areas of assistance included:
+
+- Planning and understanding the system architecture.
+- Understanding the responsibilities of the different application layers.
+- Explaining Node.js HTTP server implementation.
+- Understanding HTTP requests, responses, routing and URL parameters.
+- Implementing and understanding JSON request-body parsing.
+- Understanding error handling and HTTP status codes.
+- Debugging static-file serving and file-path issues.
+- Writing, reviewing and troubleshooting automated tests.
+- Understanding booking-state transitions and their validation.
+
+## 3. Implementation
+
+The following components were implemented during Build 3:
+
+- **Native HTTP Server:** Created an HTTP server using Node.js `node:http` without Express.
+- **Router:** Implemented a small router to handle HTTP methods and application routes.
+- **Health Endpoint:** Created a `/health` endpoint that returns a JSON response indicating that the server is operational.
+- **JSON Parser:** Implemented request-body reading and JSON parsing, including handling malformed JSON.
+- **Error Handling:** Implemented a consistent JSON error-response structure containing an error code and message.
+- **Static File Serving:** Implemented the serving of HTML, CSS and JavaScript files from the `public` directory.
+- **Booking State Machine:** Implemented booking-state transition rules to control valid and invalid booking-status changes.
+- **Automated Testing:** Created and executed automated tests using Node.js's built-in testing framework.
+
+## 4. Challenges Encountered
+
+Several challenges were encountered during development:
+
+1. **Port Conflict:** The server could not start because port 3000 was already in use by another Node.js process.
+2. **Incorrect Method Names:** Typographical errors occurred when using Node.js path methods, including `startsWith()` and `extname()`.
+3. **Static File Path Issues:** The server initially could not locate `index.html` because of an incorrect file path.
+4. **Malformed JSON Handling:** The application initially returned HTTP 404 instead of HTTP 400 when malformed JSON was submitted to an unregistered API route.
+5. **Static File and API Routing:** Requests to unknown API routes were incorrectly treated as static file requests, resulting in HTTP 500 errors.
+
+## 5. Resolutions
+
+The challenges were resolved through debugging, testing and code corrections.
+
+- **Port Conflict:** Used PowerShell commands to identify the Node.js process occupying port 3000 and stopped the existing process before restarting the application.
+- **Incorrect Method Names:** Corrected the method names to `startsWith()` and `extname()`.
+- **Static File Path Issues:** Reviewed the project directory structure and corrected the static-file path handling.
+- **Malformed JSON Handling:** Adjusted the request-processing order so that malformed JSON is detected before an unmatched route returns a 404 response.
+- **Static File and API Routing:** Modified the routing logic to prevent `/api/` requests from being treated as static-file requests.
+
+The application was subsequently tested to verify the health endpoint, malformed JSON handling, unknown API routes and static-file serving.
+
+## 6. Learning Outcomes
+
+Through this development process, I improved my understanding of:
+
+- Building HTTP servers using Node.js's native HTTP module.
+- Understanding the request-response cycle.
+- Creating routes and handling HTTP methods.
+- Reading and parsing JSON request bodies.
+- Handling application errors and HTTP status codes.
+- Serving static files using Node.js file-system and path modules.
+- Understanding file paths and directory structures.
+- Implementing booking-state transition rules.
+- Writing and executing automated tests with `node:test`.
+- Debugging Node.js applications using terminal error messages.
+
+## 7. Reflection
+
+Using ChatGPT helped me understand unfamiliar programming concepts and troubleshoot implementation problems. However, I also had to examine the code, apply corrections, execute commands and test the application to understand how the different components worked.
+
+One important lesson from Build 3 was that understanding error messages is an essential programming skill. Rather than simply changing code whenever an error appeared, I learned to investigate the cause, identify the affected component, make corrections and test the result.
+
+The experience improved my confidence in building and debugging backend applications with Node.js.

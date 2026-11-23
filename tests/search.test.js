@@ -19,8 +19,8 @@ const events = [
 test("search is case-insensitive", () => {
     assert.deepEqual(searchEvents(events, 'JAZZ'), [events[0]]);
 });
-// Search doesn't check descriptions, and safely handles events without one.
-test("search does not checks descriptions", () => {
+// Search matches descriptions wiwthout regard to letter case.
+test("search  check descriptions", () => {
     const events = [
         {
             title: "Osogbo music festival",
@@ -29,7 +29,12 @@ test("search does not checks descriptions", () => {
         }
     ];
     
+    const result = searchEvents(events, "jazz");
+
+    assert.equal(result.length, 1);
+    assert.equal(result[0].title, "Osogbo music festival");
 });
+
 test("missing description is safe", () => {
     assert.deepEqual(searchEvents([{ title: 'No description' }], 'description'), [{ title: 'No description' }]);
 });
