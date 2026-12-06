@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gatherly: discover and book events in Nigeria</title>
+    <meta name="description" content="Find concerts, conferences, food festivals and community events across Nigeria, and book tickets in minutes." />
+    <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" />
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/base.css" />
+    <link rel="stylesheet" href="/css/components.css" />
+    <link rel="stylesheet" href="/css/home.css" />
+  </head>
+  <body>
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="container hero__inner">
+          <div class="hero__copy">
+            <span class="eyebrow">Events across Nigeria</span>
+            <h1 id="hero-title">Find the night, the talk, the <span class="hero__accent">taste</span> worth showing up for.</h1>
+            <p class="hero__lead">Browse concerts, summits, festivals and meetups from Lagos to Enugu. Pick your tickets and you are in.</p>
+
+            <form class="search-bar" action="/pages/explore.html" method="get" role="search" aria-label="Search events">
+              <div class="search-bar__field">
+                <label for="hero-q" class="visually-hidden">What are you looking for?</label>
+                <input class="search-bar__input" id="hero-q" name="q" type="search" placeholder="Search events, artists or organizers" autocomplete="off" />
+              </div>
+              <div class="search-bar__field search-bar__field--city">
+                <label for="hero-city" class="visually-hidden">City</label>
+                <select class="search-bar__input" id="hero-city" name="city">
+                  <option value="all">All cities</option>
+                </select>
+              </div>
+              <button class="btn btn--primary btn--lg" type="submit">Search</button>
+            </form>
+            <p class="hero__hint">Popular: <a href="/pages/explore.html?q=jazz">jazz</a>, <a href="/pages/explore.html?mode=online">online</a>, <a href="/pages/explore.html?date=weekend">this weekend</a></p>
+          </div>
+
+          <ul class="hero__collage" aria-hidden="true">
+            <li><img src="/assets/img/events/music.svg" alt="" width="1200" height="750" /></li>
+            <li><img src="/assets/img/events/food.svg" alt="" width="1200" height="750" /></li>
+            <li><img src="/assets/img/events/tech.svg" alt="" width="1200" height="750" /></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="featured-title">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2 id="featured-title">Featured events</h2>
+              <p>Hand-picked for this month.</p>
+            </div>
+            <a class="btn btn--ghost btn--sm" href="/pages/explore.html">View all</a>
+          </div>
+          <div id="featured-events" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="section section--tight" aria-labelledby="categories-title">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2 id="categories-title">Browse by category</h2>
+              <p>Start with what you love.</p>
+            </div>
+          </div>
+          <ul class="category-grid" id="category-grid"></ul>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="upcoming-title">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2 id="upcoming-title">Coming up soon</h2>
+              <p>The next events on the calendar.</p>
+            </div>
+            <a class="btn btn--ghost btn--sm" href="/pages/explore.html">See the calendar</a>
+          </div>
+          <div id="upcoming-events" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="section" id="organizers" aria-labelledby="org-title">
+        <div class="container">
+          <div class="cta">
+            <div class="cta__copy">
+              <span class="eyebrow cta__eyebrow">For organizers</span>
+              <h2 id="org-title">Run your own event on Gatherly.</h2>
+              <p>Create an event, set up ticket tiers and prices, and publish when you are ready. See bookings for your own events only.</p>
+              <div class="cta__actions">
+                <a class="btn btn--primary btn--lg" href="/pages/register.html?role=organizer">Start organizing</a>
+                <a class="btn btn--ghost btn--lg cta__ghost" href="/pages/login.html">I already have an account</a>
+              </div>
+            </div>
+            <ol class="cta__steps">
+              <li><strong>Create</strong><span>Add the title, venue and date.</span></li>
+              <li><strong>Set tiers</strong><span>Price and capacity for each ticket type.</span></li>
+              <li><strong>Publish</strong><span>Go public when you are ready.</span></li>
+            </ol>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/js/pages/home.js"></script>
+  </body>
+</html>

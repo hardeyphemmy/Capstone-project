@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" role="img" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+  <rect width="1200" height="750" fill="#f47732"/>
+  <ellipse cx="600" cy="560" rx="520" ry="330" fill="none" stroke="#171717" stroke-width="36"/><ellipse cx="600" cy="560" rx="410" ry="260" fill="none" stroke="#f8f7f4" stroke-width="36"/><ellipse cx="600" cy="560" rx="300" ry="190" fill="none" stroke="#171717" stroke-width="36"/><ellipse cx="600" cy="560" rx="190" ry="120" fill="none" stroke="#f8f7f4" stroke-width="36"/>
+     <circle cx="600" cy="300" r="44" fill="#54b6a3"/>
+</svg>

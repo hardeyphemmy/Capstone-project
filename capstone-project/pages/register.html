@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Create an account | Gatherly</title>
+    <meta name="description" content="Create an attendee, organizer or staff account." />
+    <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" />
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/base.css" />
+    <link rel="stylesheet" href="/css/components.css" />
+    <link rel="stylesheet" href="/css/auth.css" />
+  </head>
+  <body>
+    <main id="main" class="auth">
+      <div class="container auth__grid auth__grid--wide">
+        <section class="auth__card" aria-labelledby="register-title">
+          <h1 id="register-title">Create your account</h1>
+          <p class="auth__lead">Tell us how you will use Gatherly. You can see what each role can do before you continue.</p>
+
+          <form id="register-form" novalidate>
+            <fieldset class="field role-picker" data-field="role" tabindex="-1">
+              <legend class="label">I want to…</legend>
+              <div class="role-picker__options" id="role-options"></div>
+              <p class="field-error" id="err-role"></p>
+            </fieldset>
+
+            <div class="role-info" id="role-info" aria-live="polite"></div>
+
+            <div class="field">
+              <label for="fullName">Full name</label>
+              <input class="input" id="fullName" name="fullName" type="text" autocomplete="name" data-field="fullName" />
+              <p class="field-error" id="err-fullName"></p>
+            </div>
+
+            <div class="field" id="organization-field" hidden>
+              <label for="organization">Organization or brand name</label>
+              <input class="input" id="organization" name="organization" type="text" autocomplete="organization" data-field="organization" />
+              <p class="hint">Shown to attendees on your events.</p>
+              <p class="field-error" id="err-organization"></p>
+            </div>
+
+            <div class="field">
+              <label for="email">Email</label>
+              <input class="input" id="email" name="email" type="email" autocomplete="email" data-field="email" />
+              <p class="field-error" id="err-email"></p>
+            </div>
+
+            <div class="field">
+              <label for="password">Password</label>
+              <input class="input" id="password" name="password" type="password" autocomplete="new-password" data-field="password" aria-describedby="password-hint" />
+              <p class="hint" id="password-hint">At least 8 characters, with a letter and a number.</p>
+              <p class="field-error" id="err-password"></p>
+            </div>
+
+            <div class="field">
+              <label for="confirmPassword">Confirm password</label>
+              <input class="input" id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" data-field="confirmPassword" />
+              <p class="field-error" id="err-confirmPassword"></p>
+            </div>
+
+            <div class="field field--check">
+              <label class="check">
+                <input type="checkbox" id="terms" name="terms" data-field="terms" />
+                <span>I agree to the terms and understand this is a capstone project with sample data.</span>
+              </label>
+              <p class="field-error" id="err-terms"></p>
+            </div>
+
+            <div id="form-message" role="status"></div>
+            <button class="btn btn--primary btn--lg btn--block" type="submit" id="submit">Create account</button>
+          </form>
+
+          <p class="auth__switch">Already have an account? <a href="/pages/login.html">Log in</a></p>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/js/pages/register.js"></script>
+  </body>
+</html>

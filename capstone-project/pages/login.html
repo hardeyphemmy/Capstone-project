@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Log in | Gatherly</title>
+    <meta name="description" content="Log in to manage your tickets or events." />
+    <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" />
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/base.css" />
+    <link rel="stylesheet" href="/css/components.css" />
+    <link rel="stylesheet" href="/css/auth.css" />
+  </head>
+  <body>
+    <main id="main" class="auth">
+      <div class="container auth__grid">
+        <section class="auth__card" aria-labelledby="login-title">
+          <h1 id="login-title">Welcome back</h1>
+          <p class="auth__lead">Log in to see your tickets or manage your events.</p>
+
+          <form id="login-form" novalidate>
+            <div class="field">
+              <label for="email">Email</label>
+              <input class="input" id="email" name="email" type="email" autocomplete="email" data-field="email" />
+              <p class="field-error" id="err-email"></p>
+            </div>
+            <div class="field">
+              <label for="password">Password</label>
+              <input class="input" id="password" name="password" type="password" autocomplete="current-password" data-field="password" />
+              <p class="field-error" id="err-password"></p>
+            </div>
+            <div id="form-message" role="status"></div>
+            <button class="btn btn--primary btn--lg btn--block" type="submit" id="submit">Log in</button>
+          </form>
+
+          <p class="auth__switch">New here? <a href="/pages/register.html">Create an account</a></p>
+        </section>
+
+        <aside class="auth__aside" aria-label="About Gatherly">
+          <h2>One account, three ways to use Gatherly.</h2>
+          <ul>
+            <li><strong>Attendees</strong> book tickets and keep them in one place.</li>
+            <li><strong>Organizers</strong> publish events and watch bookings come in.</li>
+            <li><strong>Staff</strong> check guests in at the door.</li>
+          </ul>
+        </aside>
+      </div>
+    </main>
+    <script type="module" src="/js/pages/login.js"></script>
+  </body>
+</html>

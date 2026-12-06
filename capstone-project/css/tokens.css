@@ -1,0 +1,66 @@
+/* Design tokens: the single source of truth for the visual identity. */
+:root {
+  /* Brand */
+  --color-primary: #f47732;
+  --color-primary-hover: #dd6620;
+  --color-primary-soft: #fdeadd;
+  /* Orange used for text on light backgrounds (passes WCAG AA; #F47732 alone does not). */
+  --color-primary-text: #a8420c;
+  --color-accent: #54b6a3;
+  --color-accent-soft: #e2f3ef;
+
+  /* Neutrals */
+  --color-dark: #171717;
+  --color-text: #171717;
+  --color-text-muted: #5f5d58;
+  --color-border: #e6e3dc;
+  --color-bg: #f8f7f4;
+  --color-surface: #ffffff;
+
+  /* Feedback */
+  --color-danger: #c4361f;
+  --color-danger-soft: #fbe9e5;
+  --color-success: #2f8a76;
+  --color-warning-soft: #fff4d6;
+
+  /* Typography */
+  --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: clamp(2rem, 1.4rem + 2.2vw, 3rem);
+  --text-hero: clamp(2.5rem, 1.6rem + 3.6vw, 4.25rem);
+
+  /* Spacing (4px base) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4.5rem;
+  --space-9: 6rem;
+
+  /* Shape */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgb(23 23 23 / 6%);
+  --shadow-md: 0 6px 20px rgb(23 23 23 / 8%);
+  --shadow-lg: 0 16px 40px rgb(23 23 23 / 12%);
+
+  /* Layout */
+  --container: 1200px;
+  --gutter: clamp(1rem, 4vw, 2rem);
+  --header-height: 72px;
+
+  --focus-ring: 0 0 0 3px rgb(244 119 50 / 40%);
+  --transition: 160ms ease;
+}
