@@ -29,7 +29,7 @@ export function cheapestAvailableTier(event) {
 export function maxSelectable(tier, selection) {
   const others = Object.entries(selection)
     .filter(([tierId]) => tierId !== tier.id)
-    .reduce((sum, [, qty]) => sum + qty, 0);
+    .reduce((sum, [, qty]) => sum + (Number.isInteger(qty) && qty > 0 ? qty : 0), 0);
   return Math.max(0, Math.min(remaining(tier), MAX_TICKETS_PER_BOOKING - others));
 }
 

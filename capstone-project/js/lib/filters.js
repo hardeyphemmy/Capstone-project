@@ -1,6 +1,6 @@
 // Search and filter logic for the Explore page. Pure functions: they never
 // change the list they receive (see Build 2 in docs/milestones.md).
-import { dateRangeFor } from './dates.js';
+import { dateRangeFor, DATE_PRESETS } from './dates.js';
 
 export const DEFAULT_CRITERIA = Object.freeze({
   q: '',
@@ -16,12 +16,13 @@ export const DEFAULT_CRITERIA = Object.freeze({
 export function criteriaFromParams(params) {
   const pick = (key) => (params.get(key) ?? DEFAULT_CRITERIA[key]).trim();
   const mode = pick('mode');
+  const date = pick('date');
   return {
     q: pick('q'),
     category: pick('category') || 'all',
     city: pick('city') || 'all',
     mode: ['in-person', 'online'].includes(mode) ? mode : 'all',
-    date: pick('date') || 'any',
+    date: DATE_PRESETS.some((preset) => preset.value === date) ? date : 'any',
     from: pick('from'),
     to: pick('to'),
   };
@@ -40,7 +41,8 @@ export function criteriaToParams(criteria) {
 export function countActiveFilters(criteria) {
   return Object.keys(DEFAULT_CRITERIA).filter((key) => {
     if (key === 'from' || key === 'to') return false; // counted via "date"
-    return (criteria[key] ?? DEFAULT_CRITERIA[key]) !== DEFAULT_CRITERIA[key];
+    const value = String(criteria[key] ?? DEFAULT_CRITERIA[key]).trim();
+    return value !== DEFAULT_CRITERIA[key];
   }).length;
 }
 

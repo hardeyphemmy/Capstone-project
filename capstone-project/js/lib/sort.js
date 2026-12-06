@@ -9,7 +9,7 @@ const priceKey = (event, fallback) => cheapestAvailableTier(event)?.priceKobo ??
 const comparators = {
   date: (a, b) => new Date(a.startsAt) - new Date(b.startsAt),
   'price-asc': (a, b) => priceKey(a, Infinity) - priceKey(b, Infinity),
-  'price-desc': (a, b) => priceKey(b, -Infinity) - priceKey(a, -Infinity),
+  'price-desc': (a, b) => priceKey(b, -1) - priceKey(a, -1),
   availability: (a, b) => seatsLeft(b) - seatsLeft(a),
 };
 
