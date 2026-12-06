@@ -1,8 +1,19 @@
 import http from "node:http";
 import { createRouter } from "./router.js";
 import { serveStaticFile } from "./staticFiles.js";
+import { registerEventRoutes } from "./eventRoutes.js";
+import { createMemoryRepository } from "../repositories/memory.js";
+import { registerBookingRoutes } from "./bookingRoutes.js";
 
+
+//create a router instance
 const router = createRouter();
+//register routes for events
+const repository = createMemoryRepository();
+//register event routes
+registerEventRoutes(router, repository);
+//register booking routes
+registerBookingRoutes(router, repository);
 
 //Health endpoint
 router.get("/health", (req, res) => {
@@ -26,6 +37,20 @@ function sendError(res, statusCode, code, message) {
     }));
 
 }
+//map application error codes to HTTP status codes
+    function getHttpStatus(code) {
+        const statusCodes = {
+            INVALID_JSON: 400,
+            VALIDATION: 400,
+            NOT_FOUND: 404,
+            FORBIDDEN:403,
+            SOLD_OUT: 409,
+            INVALID_TRANSITION: 409,
+            PAYMENT_DECLINED: 402
+    };
+    return statusCodes[code] || 500;
+}
+
 //create a JSON parser
 async function parseJSON(req) {
     const body = await readBody(req);
@@ -93,6 +118,7 @@ const server = http.createServer(async(req, res) => {
 
 
     catch (error) {
+        const statusCode = getHttpStatus(error.code);
 
         console.error("server error", error);
 
@@ -101,18 +127,24 @@ const server = http.createServer(async(req, res) => {
             return;
         }
 
-        if (error.code === "INVALID_JSON") {
+        if (statusCode === 500) {
             sendError(
-                res, 400, "INVALID_JSON", error.message
+                res,
+                500,
+                "INTERNAL_SERVER_ERROR",
+                "An unexpected error occurred"
             );
             return;
 
         }
 
-        sendError(res, 500, "INTERNAL_SERVER_ERROR", "An unexpected error occurred");
+        sendError(res,
+            statusCode,
+            error.code || "INTERNAL_SERVER_ERROR",
+            error.message || "An unexpected error occurred"
+        );
 
     }
-
 });
 
 export { router, server };

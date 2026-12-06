@@ -198,3 +198,90 @@ Using ChatGPT helped me understand unfamiliar programming concepts and troublesh
 One important lesson from Build 3 was that understanding error messages is an essential programming skill. Rather than simply changing code whenever an error appeared, I learned to investigate the cause, identify the affected component, make corrections and test the result.
 
 The experience improved my confidence in building and debugging backend applications with Node.js.
+
+# AI Usage Log – Build 4
+
+## Build 4 – In-Memory REST API
+
+### 1. AI Tools Used
+
+- ChatGPT (OpenAI)
+
+### 2. Areas Where AI Assisted
+
+ChatGPT was used as a learning and development assistant during Build 4.
+
+The areas of assistance included:
+
+- Understanding REST API architecture and HTTP methods.
+- Building an API using Node.js's native `node:http` module.
+- Connecting HTTP routes to application services.
+- Implementing event and ticket-tier API operations.
+- Implementing booking creation, payment and cancellation operations.
+- Understanding request bodies, URL parameters and JSON responses.
+- Connecting the in-memory repository to application services.
+- Implementing consistent error responses and HTTP status codes.
+- Writing and troubleshooting automated tests.
+
+### 3. Implementation
+
+The following components were developed during Build 4:
+
+- **Native HTTP API:** Used Node.js `node:http` rather than Express.
+- **Application Routing:** Connected event and booking routes to their respective services.
+- **Event Operations:** Implemented API operations for event creation, ticket-tier creation, publishing and event listing.
+- **Booking Operations:** Implemented booking creation and booking-related operations.
+- **Payment and Cancellation:** Connected booking payment and cancellation operations to the service layer.
+- **In-Memory Repository:** Used JavaScript Maps to store events, ticket tiers and bookings while the server runs.
+- **Error Handling:** Returned structured JSON errors containing an error code and message.
+- **Automated Testing:** Added service-level tests using Node.js's built-in `node:test` framework.
+
+### 4. Challenges Encountered
+
+During implementation, I encountered challenges involving:
+
+1. Connecting the HTTP application to the correct routes and services.
+2. Ensuring request data was passed correctly from routes to services.
+3. Handling invalid requests and returning appropriate HTTP status codes.
+4. Managing booking operations and preventing invalid booking-state transitions.
+5. Testing the API and troubleshooting errors during implementation.
+
+### 5. Resolutions and Improvements
+
+I worked through these issues by:
+
+- Reviewing the application structure and correcting route connections.
+- Checking how request data moved between the HTTP layer and service layer.
+- Improving error handling and JSON responses.
+- Using the booking state machine to control valid status transitions.
+- Running automated tests and correcting implementation errors.
+
+### 6. Learning Outcomes
+
+Build 4 improved my understanding of:
+
+- REST API design and implementation.
+- HTTP methods and status codes.
+- The request-response cycle.
+- Node.js's native HTTP module.
+- Separation of routes, services and repositories.
+- In-memory data storage using Maps.
+- Booking-state management.
+- API error handling.
+- Automated service testing.
+
+### 7. Reflection
+
+Build 4 has helped me understand how the domain logic developed in earlier builds could be exposed through an HTTP API.
+
+I learned that separating routes, services and repositories makes an application easier to understand, test and maintain. I also gained practical experience troubleshooting API requests and connecting different application components.
+
+ChatGPT provided explanations and implementation guidance, but I remained responsible for reviewing the code, correcting issues and testing the application.
+
+### 8. Testing
+
+**Test command:** `npm test`
+
+**Final test result:** To be updated after running the complete test suite.
+
+**Personal responsibility:** I reviewed the AI-assisted implementation, made corrections and tested the application to improve my understanding of the code.
