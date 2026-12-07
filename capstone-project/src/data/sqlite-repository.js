@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { DomainError } from '../domain/errors.js';
 
 const ASYNC_FUNCTION_PROTOTYPE = Object.getPrototypeOf(async function () {});
+const CURRENT_SCHEMA_VERSION = 1;
 
 function isUniqueConstraint(error) {
   return typeof error?.message === 'string'
@@ -134,16 +135,32 @@ export class SQLiteRepository {
     }
 
     this.#database = new DatabaseSync(dbPath);
-    this.#database.exec('PRAGMA foreign_keys = ON;');
-    this.#database.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
-    if (initialize) {
-      this.#database.exec('PRAGMA journal_mode = WAL;');
-      this.#initializeSchema();
+    try {
+      this.#database.exec('PRAGMA foreign_keys = ON;');
+      this.#database.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
+      if (initialize) {
+        this.#database.exec('PRAGMA journal_mode = WAL;');
+        this.#initializeSchema();
+      }
+    } catch (error) {
+      try {
+        this.#database.close();
+      } catch (closeError) {
+        throw new AggregateError(
+          [error, closeError],
+          'SQLite initialization and connection cleanup failed.',
+        );
+      }
+      throw error;
     }
     this.#bookingLookup = new SqliteBookingReferenceLookup(this.#database);
   }
 
   #initializeSchema() {
+    const schemaVersion = this.#schemaVersion();
+    this.#assertSupportedSchemaVersion(schemaVersion);
+    if (schemaVersion === CURRENT_SCHEMA_VERSION) return;
+
     this.#database.exec(`
       CREATE TABLE IF NOT EXISTS events (
         id TEXT PRIMARY KEY NOT NULL,
@@ -176,6 +193,65 @@ export class SQLiteRepository {
           REFERENCES ticket_tiers(event_id, tier_id)
       ) STRICT;
     `);
+
+    this.#migrateToVersionOne();
+  }
+
+  #schemaVersion() {
+    return this.#database.prepare('PRAGMA user_version').get().user_version;
+  }
+
+  #assertSupportedSchemaVersion(version) {
+    if (version !== 0 && version !== CURRENT_SCHEMA_VERSION) {
+      throw new Error(
+        `Unsupported SQLite schema version ${version}; expected 0 or ${CURRENT_SCHEMA_VERSION}.`,
+      );
+    }
+  }
+
+  #migrateToVersionOne() {
+    this.#database.exec('BEGIN IMMEDIATE;');
+    try {
+      const currentVersion = this.#schemaVersion();
+      this.#assertSupportedSchemaVersion(currentVersion);
+      if (currentVersion === CURRENT_SCHEMA_VERSION) {
+        this.#database.exec('COMMIT;');
+        return;
+      }
+
+      this.#database.exec(`
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY NOT NULL,
+          email TEXT NOT NULL COLLATE NOCASE UNIQUE
+            CHECK (email = lower(trim(email))),
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('attendee', 'organizer', 'staff')),
+          created_at TEXT NOT NULL
+            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        ) STRICT;
+
+        ALTER TABLE events
+          ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT;
+        ALTER TABLE bookings
+          ADD COLUMN attendee_id TEXT REFERENCES users(id) ON DELETE RESTRICT;
+
+        CREATE INDEX events_owner_id_idx ON events(owner_id);
+        CREATE INDEX bookings_attendee_id_idx ON bookings(attendee_id);
+
+        PRAGMA user_version = 1;
+      `);
+      this.#database.exec('COMMIT;');
+    } catch (error) {
+      try {
+        this.#database.exec('ROLLBACK;');
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          'SQLite migration and rollback failed.',
+        );
+      }
+      throw error;
+    }
   }
 
   transaction(work) {

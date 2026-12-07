@@ -27,7 +27,11 @@ The development server uses `SQLiteRepository` and stores events, ticket tiers, 
 
 Booking creation, payment, and cancellation run within repository transactions. SQLite booking transactions use `BEGIN IMMEDIATE`; ticket reservation additionally uses a conditional update that succeeds only when the requested quantity fits the current capacity. The booking row and inventory update commit together or roll back together. The database adapter remains separate from routes, services, and domain validation.
 
-Authentication, authorization, refunds, and frontend API integration are not part of this build.
+### SQLite schema migrations
+
+The SQLite schema is versioned with `PRAGMA user_version`. Existing Build 5 databases are version 0; startup applies migration 1 under `BEGIN IMMEDIATE`, creating a strict `users` table and adding nullable `events.owner_id` and `bookings.attendee_id` foreign keys plus lookup indexes. The version is committed with the schema changes so a failed migration rolls back and can safely be retried. Unsupported schema versions fail startup rather than being silently reinterpreted.
+
+Existing event and booking rows retain null ownership; migration never assigns legacy records to a user. Authentication and authorization workflows, refunds, and frontend API integration are not part of this database foundation.
 
 ## Booking lifecycle
 

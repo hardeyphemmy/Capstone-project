@@ -174,3 +174,18 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - `npm test`: 92 tests passed, 0 failed.
 - `git diff --check`: passed.
 - Browser smoke test: opened the Afrobeats event, confirmed the sold-out tier had no quantity controls, created checkout, observed the accessible decline message, retried with the success card and received the mock payment confirmation.
+
+## Build 7: SQLite database foundation
+
+### What was added
+
+- Added versioned SQLite schema initialization with `PRAGMA user_version`; existing Build 5 databases are version 0 and are migrated to version 1 inside `BEGIN IMMEDIATE`.
+- Migration 1 creates a strict `users` table with a normalized unique email, password-hash field, constrained role and creation timestamp. It adds nullable `events.owner_id` and `bookings.attendee_id` foreign keys with `ON DELETE RESTRICT`, plus ownership indexes.
+- Legacy events and bookings remain unowned; migration does not infer or assign ownership. Unsupported schema versions fail clearly, and migration DDL rolls back on failure.
+- Added six SQLite migration tests covering fresh and legacy databases, data preservation, reopening, foreign keys, unsupported versions and rollback. Authentication and frontend behavior were not changed.
+
+### Verification
+
+- Focused migration tests: 6 passed, 0 failed.
+- `npm test`: 102 tests passed, 0 failed.
+- `git diff --check`: passed.
