@@ -99,3 +99,21 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - `npm run demo`: passed; the Build 1 sell-out, cancellation and FIFO waitlist scenario completed.
 - `npm run benchmark`: passed; 2 warm-up and 6 measurement rounds completed on the same 30,000-booking dataset and lookup target. Observed medians were 1772.51 ms for `Array.find` and 0.08 ms for `Map.get`; timings are environment-specific.
 - `git diff --check`: passed.
+
+## Build 3: Architecture and booking state machine
+
+### What was added
+
+- Added an explicit booking state machine with exported states and allowed transitions: pending to paid, cancelled or expired. Paid-booking cancellation remains unsupported until Build 8; cancelled and expired bookings are terminal.
+- Integrated state-machine validation into `cancelBooking()` while retaining its public API and checking the transition before releasing inventory.
+- Added state-machine tests for every allowed transition, invalid/terminal transitions, paying cancelled or expired bookings, repeated cancellation and unchanged state after rejection.
+- Added `docs/architecture.md` with the current HTTP request flow, planned data-layer boundary and valid/rejected booking lifecycle.
+- Left the existing router, health route, application server, static-file protections and frontend unchanged; no Build 4 API features were added.
+
+### Verification
+
+- `npm test`: 70 tests passed.
+- `npm run demo`: passed; the Build 1 sell-out, cancellation and FIFO waitlist scenario completed.
+- `npm run benchmark`: passed; 2 warm-up and 6 measurement rounds completed on the same 30,000-booking dataset and lookup target. Observed medians were 1751.81 ms for `Array.find` and 0.06 ms for `Map.get`; timings are environment-specific.
+- Live startup smoke test: `node scripts/dev-server.js` on port 31879; `/health` returned HTTP 200 with `{"status":"ok"}` and `/pages/explore.html` returned HTTP 200. The temporary server was stopped.
+- `git diff --check`: passed.

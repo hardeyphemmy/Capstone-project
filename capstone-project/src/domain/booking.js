@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DomainError } from './errors.js';
+import { assertBookingCanTransition, transitionBooking } from './booking-state-machine.js';
 import { availableTickets, releaseTickets, reserveTickets } from './inventory.js';
 import { assertTicketTier } from './ticket-tier.js';
 
@@ -101,18 +102,11 @@ export function cancelBooking(booking, tier, referenceLookup) {
   ) {
     throw new DomainError('BOOKING_NOT_FOUND', 'Only a registered canonical booking can be cancelled.');
   }
-  if (booking.status !== 'pending') {
-    throw new DomainError('INVALID_STATE', 'Only a pending booking can be cancelled.');
-  }
-  const statusDescriptor = Object.getOwnPropertyDescriptor(booking, 'status');
-  if (!statusDescriptor || !Object.hasOwn(statusDescriptor, 'value') || !statusDescriptor.writable) {
-    throw new DomainError('INVALID_STATE', 'Booking status cannot be updated.');
-  }
+  assertBookingCanTransition(booking, 'cancelled');
   if (!tier || booking.tierId !== tier.id) {
     throw new DomainError('VALIDATION', 'The booking must be cancelled against its ticket tier.');
   }
 
   releaseTickets(tier, booking.quantity);
-  booking.status = 'cancelled';
-  return booking;
+  return transitionBooking(booking, 'cancelled');
 }
