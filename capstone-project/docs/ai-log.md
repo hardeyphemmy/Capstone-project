@@ -85,3 +85,17 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - `npm run demo`: passed; the Build 1 sell-out, cancellation and FIFO waitlist scenario printed successfully.
 - `npm run benchmark`: passed; 2 warm-up and 6 measurement rounds completed on the same 30,000-booking dataset and lookup target.
 - `git diff --check`: passed.
+
+## Build 2 review corrections
+
+- Changed availability totals to sum as `BigInt`, avoiding precision loss across valid large ticket tiers.
+- Expanded event timestamp validation to accept `Date.parse()`-supported fractional seconds beyond millisecond precision while retaining calendar and timezone validation.
+- Made present non-array ticket-tier collections raise `VALIDATION`; events with no own `tiers` property remain supported as having no tiers.
+- Added regression tests for large availability totals, long fractional timestamps, invalid timezone offsets, and malformed or absent tier collections.
+
+### Verification
+
+- `npm test`: 64 tests passed.
+- `npm run demo`: passed; the Build 1 sell-out, cancellation and FIFO waitlist scenario completed.
+- `npm run benchmark`: passed; 2 warm-up and 6 measurement rounds completed on the same 30,000-booking dataset and lookup target. Observed medians were 1772.51 ms for `Array.find` and 0.08 ms for `Map.get`; timings are environment-specific.
+- `git diff --check`: passed.

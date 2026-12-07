@@ -117,6 +117,25 @@ test('price range uses inclusive integer-kobo bounds and available tiers only', 
   );
 });
 
+test('price filtering rejects malformed tier collections but accepts missing tier collections', () => {
+  const event = makeEvent();
+  const malformedEvents = [
+    { ...event, tiers: null },
+    { ...event, tiers: undefined },
+    { ...event, tiers: {} },
+  ];
+
+  for (const malformed of malformedEvents) {
+    assert.throws(
+      () => filterEvents([malformed], { minPriceKobo: 0 }),
+      { code: 'VALIDATION' },
+    );
+  }
+
+  const { tiers, ...withoutTiers } = event;
+  assert.deepEqual(filterEvents([withoutTiers], { minPriceKobo: 0 }), []);
+});
+
 test('date and price criteria reject invalid ranges and non-integer kobo', () => {
   const event = makeEvent();
   assert.throws(() => filterEvents([event], { from: '2027-02-31' }), { code: 'VALIDATION' });
@@ -162,6 +181,24 @@ test('availability sorting uses all remaining tickets, most available first', ()
   const soldOut = makeEvent({ tiers: [{ priceKobo: 100, capacity: 1, sold: 1 }] });
 
   assert.deepEqual(sortEvents([fewLeft, soldOut, manyLeft], 'availability'), [manyLeft, fewLeft, soldOut]);
+});
+
+test('availability sorting preserves exact totals above Number.MAX_SAFE_INTEGER', () => {
+  const maxCapacity = Number.MAX_SAFE_INTEGER;
+  const fewer = makeEvent({
+    tiers: [
+      { priceKobo: 100, capacity: maxCapacity },
+      { priceKobo: 100, capacity: 1 },
+    ],
+  });
+  const more = makeEvent({
+    tiers: [
+      { priceKobo: 100, capacity: maxCapacity },
+      { priceKobo: 100, capacity: 2 },
+    ],
+  });
+
+  assert.deepEqual(sortEvents([fewer, more], 'availability'), [more, fewer]);
 });
 
 test('merge sorting is stable when date, price or availability values are equal', () => {

@@ -48,6 +48,7 @@ test('event dates accept valid calendar dates, timestamps and leap days', () => 
   const validDates = [
     '2027-01-15',
     '2027-01-15T18:00:00.000Z',
+    '2027-01-15T18:00:00.123456Z',
     '2024-02-29',
   ];
 
@@ -65,8 +66,15 @@ test('event dates reject impossible calendar days and non-leap-year February 29'
   }
 });
 
-test('event dates reject invalid formats', () => {
-  for (const date of ['2027/01/15', '15-01-2027', 'not-a-date']) {
+test('event dates reject invalid formats and timezone offsets', () => {
+  for (const date of [
+    '2027/01/15',
+    '15-01-2027',
+    'not-a-date',
+    '2027-01-15T18:00:00+24:00',
+    '2027-01-15T18:00:00+14:60',
+    '2027-01-15T18:00:00-01:99',
+  ]) {
     assert.throws(
       () => createEvent({ title: 'Meetup', city: 'Lagos', venue: 'Hall', date }),
       { code: 'VALIDATION' },

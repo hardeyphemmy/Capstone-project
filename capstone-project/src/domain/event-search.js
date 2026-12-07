@@ -30,7 +30,11 @@ function eventDate(event) {
 }
 
 function eventTiers(event) {
-  return Array.isArray(event?.tiers) ? event.tiers : [];
+  if (!event || !Object.hasOwn(event, 'tiers')) return [];
+  if (!Array.isArray(event.tiers)) {
+    throw new DomainError('VALIDATION', 'Event ticket tiers must be an array.');
+  }
+  return event.tiers;
 }
 
 function availableTierPrices(event) {
@@ -149,7 +153,10 @@ function cheapestAvailablePrice(event) {
 }
 
 function totalAvailability(event) {
-  return eventTiers(event).reduce((total, tier) => total + availableTickets(tier), 0);
+  return eventTiers(event).reduce(
+    (total, tier) => total + BigInt(availableTickets(tier)),
+    0n,
+  );
 }
 
 function compareDates(left, right) {
