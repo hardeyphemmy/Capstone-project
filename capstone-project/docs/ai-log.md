@@ -250,3 +250,15 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused signup service tests: 5 passed, 0 failed.
 - `npm test`: 128 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7 Stage 2C: login service
+
+- Added a repository-backed login service that normalizes email, validates password candidates, retrieves credentials through the internal repository method, and verifies hashes with the password utility.
+- Unknown users, incorrect passwords, malformed stored hashes and invalid password candidates return the same generic `INVALID_CREDENTIALS` error. Invalid email format uses the existing user-domain validation error. Successful logins return only the public user mapping.
+- Added tests for attendee and organizer login, generic credential failures, invalid email/password inputs, and public response secrecy. No sessions, tokens, cookies, routes, middleware or frontend behavior was added.
+
+### Verification
+
+- Focused login, password, and signup tests: 15 passed, 0 failed.
+- `npm test`: 133 tests passed, 0 failed.
+- `git diff --check`: passed.
