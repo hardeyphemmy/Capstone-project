@@ -9,6 +9,8 @@
   },
   "scripts": {
     "start": "node scripts/dev-server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "demo": "node scripts/domain-demo.js",
+    "benchmark": "node scripts/benchmark-lookup.js"
   }
 }

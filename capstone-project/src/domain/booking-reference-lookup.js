@@ -1,0 +1,29 @@
+import { DomainError } from './errors.js';
+
+export class BookingReferenceLookup {
+  #bookings = new Map();
+
+  add(booking) {
+    const reference = booking?.reference;
+    if (typeof reference !== 'string' || reference.trim() === '') {
+      throw new DomainError('VALIDATION', 'A booking reference is required.');
+    }
+    if (this.#bookings.has(reference)) {
+      throw new DomainError('DUPLICATE_REFERENCE', 'Booking references must be unique.');
+    }
+    this.#bookings.set(reference, booking);
+    return booking;
+  }
+
+  get(reference) {
+    return this.#bookings.get(reference);
+  }
+
+  has(reference) {
+    return this.#bookings.has(reference);
+  }
+
+  size() {
+    return this.#bookings.size;
+  }
+}

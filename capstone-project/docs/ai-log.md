@@ -42,3 +42,18 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - **Web font.** The pages request Plus Jakarta Sans from Google Fonts. Fonts were not checked offline, and the CSS falls back to Inter and system fonts.
 - **Reference images.** The two design reference images mentioned in the brief were not available in this session, so the design follows the written visual identity only. It has not been compared against those images.
 - **Real devices and screen readers.** Accessibility was built in (labels, focus states, `aria-live`, skip link) and checked with automated browser tests only.
+
+## Build 1: Backend domain core
+
+### Prompt used
+
+> Implement the official terminal-only Build 1 domain core using Node.js built-ins: event and ticket-tier records, capacity-enforced bookings and cancellation, a linked-list FIFO waitlist, booking-reference lookup, tests, demo and benchmark. Keep the frontend and existing HTTP server unchanged.
+
+### What was added
+
+- Added validated event/ticket-tier factories, integer-kobo inventory and pending booking rules, a reusable Map-backed booking-reference lookup, and a linked-list waitlist queue under `src/domain/`.
+- Added focused domain tests, the terminal demo and the lookup benchmark; registered `npm run demo` and `npm run benchmark`.
+
+### Verification
+
+- `npm test`, `npm run demo` and `npm run benchmark` were run after implementation.

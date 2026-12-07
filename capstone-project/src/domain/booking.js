@@ -1,0 +1,99 @@
+import { randomUUID } from 'node:crypto';
+import { DomainError } from './errors.js';
+import { availableTickets, releaseTickets, reserveTickets } from './inventory.js';
+import { assertTicketTier } from './ticket-tier.js';
+
+export const MAX_TICKETS_PER_BOOKING = 10;
+
+function assertQuantity(quantity) {
+  if (
+    !Number.isSafeInteger(quantity)
+    || quantity < 1
+    || quantity > MAX_TICKETS_PER_BOOKING
+  ) {
+    throw new DomainError(
+      'VALIDATION',
+      `Booking quantity must be a whole number from 1 to ${MAX_TICKETS_PER_BOOKING}.`,
+    );
+  }
+}
+
+export function createBooking({
+  event,
+  tier,
+  quantity,
+  referenceLookup,
+  referenceGenerator = randomUUID,
+} = {}) {
+  if (
+    !event
+    || typeof event.id !== 'string'
+    || !Array.isArray(event.tiers)
+    || !event.tiers.includes(tier)
+  ) {
+    throw new DomainError('VALIDATION', 'The ticket tier must belong to a valid event.');
+  }
+  assertTicketTier(tier);
+  assertQuantity(quantity);
+
+  if (
+    !referenceLookup
+    || typeof referenceLookup.has !== 'function'
+    || typeof referenceLookup.add !== 'function'
+  ) {
+    throw new DomainError('VALIDATION', 'A booking reference lookup is required.');
+  }
+  if (typeof referenceGenerator !== 'function') {
+    throw new DomainError('VALIDATION', 'A booking reference generator must be a function.');
+  }
+  if (quantity > availableTickets(tier)) {
+    throw new DomainError('SOLD_OUT', 'Not enough tickets remain in this tier.');
+  }
+
+  const totalPriceKobo = tier.priceKobo * quantity;
+  if (!Number.isSafeInteger(totalPriceKobo)) {
+    throw new DomainError('VALIDATION', 'Booking total must be a safe integer amount in kobo.');
+  }
+
+  const reference = referenceGenerator();
+  if (typeof reference !== 'string' || reference.trim() === '') {
+    throw new DomainError('VALIDATION', 'Booking reference generator returned an invalid reference.');
+  }
+  const normalizedReference = reference.trim();
+  if (referenceLookup.has(normalizedReference)) {
+    throw new DomainError('DUPLICATE_REFERENCE', 'Booking references must be unique.');
+  }
+
+  const booking = {
+    id: randomUUID(),
+    reference: normalizedReference,
+    eventId: event.id,
+    tierId: tier.id,
+    quantity,
+    unitPriceKobo: tier.priceKobo,
+    totalPriceKobo,
+    status: 'pending',
+  };
+
+  reserveTickets(tier, quantity);
+  try {
+    referenceLookup.add(booking);
+  } catch (error) {
+    releaseTickets(tier, quantity);
+    throw error;
+  }
+  return booking;
+}
+
+export function cancelBooking(booking, tier) {
+  if (!booking || booking.status !== 'pending') {
+    throw new DomainError('INVALID_STATE', 'Only a pending booking can be cancelled.');
+  }
+  if (!tier || booking.tierId !== tier.id) {
+    throw new DomainError('VALIDATION', 'The booking must be cancelled against its ticket tier.');
+  }
+
+  releaseTickets(tier, booking.quantity);
+  booking.status = 'cancelled';
+  return booking;
+}
