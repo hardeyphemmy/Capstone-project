@@ -287,3 +287,16 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused HTTP/API regression tests: 31 passed, 0 failed.
 - `npm test`: 144 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7: event and booking ownership
+
+- Added session-derived organizer authorization for event creation, tier management and publishing. Event owners are set from the authenticated user; request-body ownership fields are ignored.
+- Added session-derived attendee authorization for booking creation, listing, detail reads, payment and cancellation. Booking ownership is set from the authenticated user; booking references do not grant access. Staff do not receive organizer or attendee permissions.
+- Added attendee-specific booking listing to both repositories and mapped the existing SQLite `owner_id` and `attendee_id` columns for persistence. Published legacy events remain discoverable, while NULL-owned events and bookings cannot be privately managed or accessed.
+- Kept booking inventory changes within the existing repository transaction flow and added non-cacheable responses for private booking data. Updated API examples and added service, adapter and HTTP ownership tests.
+
+### Verification
+
+- Focused ownership, API and SQLite regression tests: 42 passed, 0 failed.
+- `npm test`: 150 tests passed, 0 failed.
+- `git diff --check`: passed.

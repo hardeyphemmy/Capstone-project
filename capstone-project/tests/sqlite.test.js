@@ -13,11 +13,24 @@ import { createApp } from '../src/server/app.js';
 import { createEvent, addTicketTier, publishEvent } from '../src/domain/event.js';
 import { createTicketTier } from '../src/domain/ticket-tier.js';
 import { BookingService } from '../src/services/booking-service.js';
+import { SessionService } from '../src/services/session-service.js';
 
-function postJson(baseUrl, path, body) {
+function createTestAttendee(repository, email = 'attendee@example.com') {
+  return repository.createUser({
+    fullName: 'Test Attendee',
+    email,
+    passwordHash: 'test-password-hash',
+    role: 'attendee',
+  });
+}
+
+function postJson(baseUrl, path, body, sessionCookie) {
   return fetch(`${baseUrl}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(sessionCookie ? { Cookie: sessionCookie } : {}),
+    },
     body: JSON.stringify(body),
   });
 }
@@ -65,6 +78,21 @@ test('SQLite transactions reject async callbacks before invocation and recover f
 });
 
 async function withApiServer(repository, run) {
+  const organizer = repository.findUserByEmail('persistence-organizer@example.com')
+    ?? repository.createUser({
+      fullName: 'Persistence Organizer',
+      email: 'persistence-organizer@example.com',
+      passwordHash: 'test-password-hash',
+      role: 'organizer',
+      organization: 'Persistence Tests',
+    });
+  const attendee = repository.findUserByEmail('persistence-attendee@example.com')
+    ?? createTestAttendee(repository, 'persistence-attendee@example.com');
+  const sessionService = new SessionService(repository);
+  const auth = {
+    organizer: `event_ticketing_session=${sessionService.createSession(organizer.id).sessionId}`,
+    attendee: `event_ticketing_session=${sessionService.createSession(attendee.id).sessionId}`,
+  };
   const server = createServer(createApp({
     apiRouter: createApiRouter({ repository }),
   }));
@@ -74,7 +102,7 @@ async function withApiServer(repository, run) {
   });
 
   try {
-    return await run(`http://127.0.0.1:${server.address().port}`);
+    return await run(`http://127.0.0.1:${server.address().port}`, auth);
   } finally {
     await new Promise((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()));
@@ -92,13 +120,13 @@ test('SQLite data and booking state survive server and repository restarts', asy
   let reference;
   const firstRepository = new SQLiteRepository({ dbPath });
   try {
-    await withApiServer(firstRepository, async (baseUrl) => {
+    await withApiServer(firstRepository, async (baseUrl, auth) => {
       const eventResponse = await postJson(baseUrl, '/api/events', {
         title: 'Persistent Event',
         city: 'Lagos',
         venue: 'Community Hall',
         date: '2027-01-15T18:00:00.000Z',
-      });
+      }, auth.organizer);
       assert.equal(eventResponse.status, 201);
       const event = (await eventResponse.json()).data;
       eventId = event.id;
@@ -107,17 +135,22 @@ test('SQLite data and booking state survive server and repository restarts', asy
         name: 'General',
         priceKobo: 1500,
         capacity: 3,
-      });
+      }, auth.organizer);
       assert.equal(tierResponse.status, 201);
       tierId = (await tierResponse.json()).data.id;
 
-      const publishResponse = await postJson(baseUrl, `/api/events/${eventId}/publish`);
+      const publishResponse = await postJson(
+        baseUrl,
+        `/api/events/${eventId}/publish`,
+        {},
+        auth.organizer,
+      );
       assert.equal(publishResponse.status, 200);
 
       const bookingResponse = await postJson(baseUrl, `/api/events/${eventId}/bookings`, {
         tierId,
         quantity: 2,
-      });
+      }, auth.attendee);
       assert.equal(bookingResponse.status, 201);
       reference = (await bookingResponse.json()).data.reference;
     });
@@ -127,7 +160,7 @@ test('SQLite data and booking state survive server and repository restarts', asy
 
   const reopenedRepository = new SQLiteRepository({ dbPath });
   try {
-    await withApiServer(reopenedRepository, async (baseUrl) => {
+    await withApiServer(reopenedRepository, async (baseUrl, auth) => {
       const searchResponse = await fetch(`${baseUrl}/api/events?text=persistent`);
       assert.equal(searchResponse.status, 200);
       const results = (await searchResponse.json()).data;
@@ -135,14 +168,22 @@ test('SQLite data and booking state survive server and repository restarts', asy
       assert.equal(results[0].id, eventId);
       assert.equal(results[0].tiers[0].id, tierId);
       assert.equal(results[0].tiers[0].sold, 2);
+      assert.equal(results[0].ownerId, reopenedRepository.findUserByEmail(
+        'persistence-organizer@example.com',
+      ).id);
 
       const booking = reopenedRepository.getBooking(reference);
       assert.equal(booking.status, 'pending');
       assert.equal(booking.totalPriceKobo, 3000);
+      assert.equal(booking.attendeeId, reopenedRepository.findUserByEmail(
+        'persistence-attendee@example.com',
+      ).id);
 
       const paymentResponse = await postJson(
         baseUrl,
         `/api/bookings/${reference}/pay`,
+        {},
+        auth.attendee,
       );
       assert.equal(paymentResponse.status, 200);
       assert.equal((await paymentResponse.json()).data.status, 'paid');
@@ -159,6 +200,7 @@ test('SQLite duplicate references do not persist a second booking or inventory c
   t.after(() => rm(directory, { recursive: true, force: true }));
 
   const repository = new SQLiteRepository({ dbPath });
+  const attendee = createTestAttendee(repository);
   const event = createEvent({
     title: 'Duplicate Reference Event',
     city: 'Lagos',
@@ -174,9 +216,13 @@ test('SQLite duplicate references do not persist a second booking or inventory c
     const service = new BookingService(repository, {
       referenceGenerator: () => 'duplicate-reference',
     });
-    const firstBooking = await service.create(event.id, { tierId: tier.id, quantity: 1 });
+    const firstBooking = await service.create(
+      event.id,
+      { tierId: tier.id, quantity: 1 },
+      attendee,
+    );
     await assert.rejects(
-      service.create(event.id, { tierId: tier.id, quantity: 1 }),
+      service.create(event.id, { tierId: tier.id, quantity: 1 }, attendee),
       { code: 'DUPLICATE_REFERENCE' },
     );
 
@@ -195,6 +241,7 @@ test('failed SQLite booking insertion rolls back the reserved inventory', async 
 
   const repository = new SQLiteRepository({ dbPath });
   try {
+    const attendee = createTestAttendee(repository);
     const event = createEvent({
       title: 'Rollback Event',
       city: 'Lagos',
@@ -231,7 +278,7 @@ test('failed SQLite booking insertion rolls back the reserved inventory', async 
       referenceGenerator: () => 'forced-insert-failure',
     });
     await assert.rejects(
-      failingService.create(event.id, { tierId: tier.id, quantity: 1 }),
+      failingService.create(event.id, { tierId: tier.id, quantity: 1 }, attendee),
       /injected inventory compensation failure/,
     );
     assert.equal(repository.getEvent(event.id).tiers[0].sold, 0);
@@ -240,7 +287,11 @@ test('failed SQLite booking insertion rolls back the reserved inventory', async 
     const workingService = new BookingService(repository, {
       referenceGenerator: () => 'valid-after-rollback',
     });
-    const booking = await workingService.create(event.id, { tierId: tier.id, quantity: 1 });
+    const booking = await workingService.create(
+      event.id,
+      { tierId: tier.id, quantity: 1 },
+      attendee,
+    );
     assert.equal(booking.reference, 'valid-after-rollback');
     assert.equal(repository.getEvent(event.id).tiers[0].sold, 1);
     assert.equal(repository.getBookingReferenceLookup().size(), 1);
@@ -261,6 +312,7 @@ test('50 independent SQLite connections cannot oversell the last ticket', { time
   });
 
   const seedRepository = new SQLiteRepository({ dbPath });
+  const attendee = createTestAttendee(seedRepository, 'concurrency-attendee@example.com');
   const event = createEvent({
     title: 'Concurrency Event',
     city: 'Lagos',
@@ -276,7 +328,14 @@ test('50 independent SQLite connections cannot oversell the last ticket', { time
   for (let index = 0; index < 50; index += 1) {
     workers.push(new Worker(
       new URL('./helpers/sqlite-booking-worker.js', import.meta.url),
-      { workerData: { dbPath, eventId: event.id, tierId: tier.id } },
+      {
+        workerData: {
+          dbPath,
+          eventId: event.id,
+          tierId: tier.id,
+          attendeeId: attendee.id,
+        },
+      },
     ));
   }
 

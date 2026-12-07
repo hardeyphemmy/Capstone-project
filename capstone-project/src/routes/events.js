@@ -1,4 +1,5 @@
 import { readJsonBody } from '../http/request.js';
+import { requireAuthenticatedSession } from '../http/authentication.js';
 import { sendJson, sendJsonError } from '../http/responses.js';
 import { DomainError } from '../domain/errors.js';
 
@@ -40,7 +41,7 @@ function searchCriteria(searchParams) {
   return criteria;
 }
 
-export function createEventRoutes({ eventService, bookingService }) {
+export function createEventRoutes({ eventService, bookingService, sessionService }) {
   return async function handleEventRoutes(req, res, pathname, searchParams) {
     const segments = pathname.split('/').filter(Boolean);
     if (segments[0] !== 'api' || segments[1] !== 'events') return false;
@@ -54,7 +55,8 @@ export function createEventRoutes({ eventService, bookingService }) {
         return true;
       }
       if (req.method === 'POST') {
-        const event = await eventService.create(await readJsonBody(req));
+        const user = requireAuthenticatedSession(req, sessionService).user;
+        const event = await eventService.create(await readJsonBody(req), user);
         sendJson(res, 201, { data: event });
         return true;
       }
@@ -67,7 +69,8 @@ export function createEventRoutes({ eventService, bookingService }) {
         sendMethodNotAllowed(res, EVENT_TIER_METHODS, head);
         return true;
       }
-      const tier = await eventService.addTier(segments[2], await readJsonBody(req));
+      const user = requireAuthenticatedSession(req, sessionService).user;
+      const tier = await eventService.addTier(segments[2], await readJsonBody(req), user);
       sendJson(res, 201, { data: tier });
       return true;
     }
@@ -77,7 +80,8 @@ export function createEventRoutes({ eventService, bookingService }) {
         sendMethodNotAllowed(res, EVENT_ACTION_METHODS, head);
         return true;
       }
-      const event = await eventService.publish(segments[2]);
+      const user = requireAuthenticatedSession(req, sessionService).user;
+      const event = await eventService.publish(segments[2], user);
       sendJson(res, 200, { data: event });
       return true;
     }
@@ -87,7 +91,12 @@ export function createEventRoutes({ eventService, bookingService }) {
         sendMethodNotAllowed(res, EVENT_BOOKING_METHODS, head);
         return true;
       }
-      const booking = await bookingService.create(segments[2], await readJsonBody(req));
+      const user = requireAuthenticatedSession(req, sessionService).user;
+      const booking = await bookingService.create(
+        segments[2],
+        await readJsonBody(req),
+        user,
+      );
       sendJson(res, 201, { data: booking });
       return true;
     }

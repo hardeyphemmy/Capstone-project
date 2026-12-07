@@ -1,16 +1,34 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { createApp } from '../src/server/app.js';
 import { createApiRouter } from '../src/http/router.js';
 import { InMemoryRepository } from '../src/data/in-memory-repository.js';
+import { SessionService } from '../src/services/session-service.js';
 import { transitionBooking } from '../src/domain/booking-state-machine.js';
+
+const apiSessions = new Map();
 
 async function withApiServer(
   run,
   repository = new InMemoryRepository(),
   { referenceGenerator } = {},
 ) {
+  const sessionService = new SessionService(repository);
+  const organizer = repository.createUser({
+    fullName: 'Test Organizer',
+    email: `organizer-${randomUUID()}@example.com`,
+    passwordHash: 'test-password-hash',
+    role: 'organizer',
+    organization: 'Test Events',
+  });
+  const attendee = repository.createUser({
+    fullName: 'Test Attendee',
+    email: `attendee-${randomUUID()}@example.com`,
+    passwordHash: 'test-password-hash',
+    role: 'attendee',
+  });
   const server = createServer(createApp({
     apiRouter: createApiRouter({ repository, referenceGenerator }),
   }));
@@ -20,16 +38,38 @@ async function withApiServer(
   });
 
   try {
-    return await run(`http://127.0.0.1:${server.address().port}`, repository);
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    apiSessions.set(baseUrl, {
+      organizer: sessionService.createSession(organizer.id).sessionId,
+      attendee: sessionService.createSession(attendee.id).sessionId,
+    });
+    return await run(baseUrl, repository);
   } finally {
+    apiSessions.delete(`http://127.0.0.1:${server.address().port}`);
     await new Promise((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()));
     });
   }
 }
 
+function roleForPath(path) {
+  const pathname = new URL(path, 'http://localhost').pathname;
+  if (/^\/api\/events\/[^/]+\/bookings$/.test(pathname)) return 'attendee';
+  if (pathname.startsWith('/api/bookings/')) return 'attendee';
+  return 'organizer';
+}
+
+function apiFetch(baseUrl, path, options = {}) {
+  const headers = { ...options.headers };
+  if (!Object.keys(headers).some((name) => name.toLowerCase() === 'cookie')) {
+    const sessionId = apiSessions.get(baseUrl)?.[roleForPath(path)];
+    if (sessionId) headers.Cookie = `event_ticketing_session=${sessionId}`;
+  }
+  return fetch(`${baseUrl}${path}`, { ...options, headers });
+}
+
 function postJson(baseUrl, path, body) {
-  return fetch(`${baseUrl}${path}`, {
+  return apiFetch(baseUrl, path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -132,14 +172,14 @@ test('invalid tiers, unsupported methods and unknown API routes return consisten
     assert.equal(invalidTier.status, 400);
     assert.equal((await invalidTier.json()).error.code, 'VALIDATION');
 
-    const method = await fetch(`${baseUrl}/api/events`, { method: 'DELETE' });
+    const method = await apiFetch(baseUrl, '/api/events', { method: 'DELETE' });
     assert.equal(method.status, 405);
     assert.equal(method.headers.get('allow'), 'GET, HEAD, POST');
     assert.deepEqual(await method.json(), {
       error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.' },
     });
 
-    const unknown = await fetch(`${baseUrl}/api/not-a-route`);
+    const unknown = await apiFetch(baseUrl, '/api/not-a-route');
     assert.equal(unknown.status, 404);
     assert.deepEqual(await unknown.json(), {
       error: { code: 'NOT_FOUND', message: 'API route not found.' },
@@ -175,13 +215,13 @@ test('GET /api/events searches, filters and sorts published events only', async 
     assert.equal(filtered.status, 200);
     assert.deepEqual((await filtered.json()).data.map((event) => event.id), [cheapest.event.id]);
 
-    const sorted = await fetch(`${baseUrl}/api/events?sort=price-desc`);
+    const sorted = await apiFetch(baseUrl, '/api/events?sort=price-desc');
     const sortedEvents = (await sorted.json()).data;
     assert.equal(sorted.status, 200);
     assert.equal(sortedEvents.length, 2);
     assert.notEqual(sortedEvents[0].id, draft.id);
 
-    const invalidPrice = await fetch(`${baseUrl}/api/events?minPriceKobo=1.5`);
+    const invalidPrice = await apiFetch(baseUrl, '/api/events?minPriceKobo=1.5');
     assert.equal(invalidPrice.status, 400);
     assert.equal((await invalidPrice.json()).error.code, 'VALIDATION');
   });
@@ -198,7 +238,7 @@ test('missing event, tier and booking resources return JSON 404 responses', asyn
       postJson(baseUrl, '/api/events/missing/publish'),
       postJson(baseUrl, '/api/events/missing/bookings', { tierId: 'missing', quantity: 1 }),
       postJson(baseUrl, '/api/bookings/missing/pay'),
-      fetch(`${baseUrl}/api/bookings/missing`, { method: 'DELETE' }),
+      apiFetch(baseUrl, '/api/bookings/missing', { method: 'DELETE' }),
     ];
 
     for (const response of await Promise.all(missingRequests)) {
@@ -232,7 +272,7 @@ test('booking, mock payment and cancellation preserve inventory and lifecycle st
     assert.equal((await paymentResponse.json()).data.status, 'paid');
     assert.equal(repository.getEvent(event.id).tiers[0].sold, 2);
 
-    const paidCancel = await fetch(`${baseUrl}/api/bookings/${booking.reference}`, {
+    const paidCancel = await apiFetch(baseUrl, `/api/bookings/${booking.reference}`, {
       method: 'DELETE',
     });
     assert.equal(paidCancel.status, 409);
@@ -244,14 +284,14 @@ test('booking, mock payment and cancellation preserve inventory and lifecycle st
       quantity: 2,
     });
     const pendingBooking = (await pendingResponse.json()).data;
-    const cancelResponse = await fetch(`${baseUrl}/api/bookings/${pendingBooking.reference}`, {
+    const cancelResponse = await apiFetch(baseUrl, `/api/bookings/${pendingBooking.reference}`, {
       method: 'DELETE',
     });
     assert.equal(cancelResponse.status, 200);
     assert.equal((await cancelResponse.json()).data.status, 'cancelled');
     assert.equal(repository.getEvent(event.id).tiers[0].sold, 2);
 
-    const repeatedCancel = await fetch(`${baseUrl}/api/bookings/${pendingBooking.reference}`, {
+    const repeatedCancel = await apiFetch(baseUrl, `/api/bookings/${pendingBooking.reference}`, {
       method: 'DELETE',
     });
     assert.equal(repeatedCancel.status, 409);
@@ -360,7 +400,7 @@ test('expired bookings cannot be paid or cancelled through the API', async () =>
     transitionBooking(repository.getBooking(booking.reference), 'expired');
 
     const payment = await postJson(baseUrl, `/api/bookings/${booking.reference}/pay`);
-    const cancellation = await fetch(`${baseUrl}/api/bookings/${booking.reference}`, {
+    const cancellation = await apiFetch(baseUrl, `/api/bookings/${booking.reference}`, {
       method: 'DELETE',
     });
     assert.equal(payment.status, 409);
@@ -374,7 +414,7 @@ test('expired bookings cannot be paid or cancelled through the API', async () =>
 
 test('malformed JSON and non-JSON request bodies return controlled errors', async () => {
   await withApiServer(async (baseUrl) => {
-    const malformed = await fetch(`${baseUrl}/api/events`, {
+    const malformed = await apiFetch(baseUrl, '/api/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{',
@@ -382,7 +422,7 @@ test('malformed JSON and non-JSON request bodies return controlled errors', asyn
     assert.equal(malformed.status, 400);
     assert.equal((await malformed.json()).error.code, 'VALIDATION');
 
-    const unsupported = await fetch(`${baseUrl}/api/events`, {
+    const unsupported = await apiFetch(baseUrl, '/api/events', {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' },
       body: '{}',
@@ -395,7 +435,7 @@ test('malformed JSON and non-JSON request bodies return controlled errors', asyn
 test('oversized JSON requests return a 413 standard error envelope', async () => {
   await withApiServer(async (baseUrl) => {
     const body = JSON.stringify({ title: 'x'.repeat(1024 * 1024) });
-    const response = await fetch(`${baseUrl}/api/events`, {
+    const response = await apiFetch(baseUrl, '/api/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
@@ -424,7 +464,7 @@ test('unexpected API errors use the existing generic 500 boundary', async () => 
 
   try {
     await withApiServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/api/events`);
+      const response = await apiFetch(baseUrl, '/api/events');
       assert.equal(response.status, 500);
       assert.deepEqual(await response.json(), {
         error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred.' },

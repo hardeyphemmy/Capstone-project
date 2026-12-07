@@ -49,7 +49,7 @@ function isUniqueConstraint(error) {
 }
 
 function eventData(event) {
-  const { tiers, ...data } = event;
+  const { tiers, ownerId, ...data } = event;
   return JSON.stringify(data);
 }
 
@@ -68,6 +68,7 @@ function bookingFromRow(row) {
     id: row.id,
     reference: row.reference,
     eventId: row.event_id,
+    attendeeId: row.attendee_id,
     tierId: row.tier_id,
     quantity: row.quantity,
     unitPriceKobo: row.unit_price_kobo,
@@ -122,8 +123,8 @@ class SqliteBookingReferenceLookup {
       this.#database.prepare(`
         INSERT INTO bookings (
           id, reference, event_id, tier_id, quantity,
-          unit_price_kobo, total_price_kobo, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          unit_price_kobo, total_price_kobo, status, attendee_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         booking.id,
         booking.reference,
@@ -133,6 +134,7 @@ class SqliteBookingReferenceLookup {
         booking.unitPriceKobo,
         booking.totalPriceKobo,
         booking.status,
+        booking.attendeeId ?? null,
       );
     } catch (error) {
       if (isUniqueConstraint(error)) {
@@ -619,9 +621,10 @@ export class SQLiteRepository {
   addEvent(event) {
     return this.transaction(() => {
       try {
+        event.ownerId ??= null;
         this.#database.prepare(
-          'INSERT INTO events (id, data_json) VALUES (?, ?)',
-        ).run(event.id, eventData(event));
+          'INSERT INTO events (id, data_json, owner_id) VALUES (?, ?, ?)',
+        ).run(event.id, eventData(event), event.ownerId ?? null);
       } catch (error) {
         if (isUniqueConstraint(error)) {
           throw new DomainError('DUPLICATE_EVENT', 'Event IDs must be unique.');
@@ -635,7 +638,7 @@ export class SQLiteRepository {
 
   getEvent(eventId) {
     const row = this.#database.prepare(
-      'SELECT data_json FROM events WHERE id = ?',
+      'SELECT data_json, owner_id FROM events WHERE id = ?',
     ).get(eventId);
     if (!row) return undefined;
 
@@ -645,7 +648,7 @@ export class SQLiteRepository {
       WHERE event_id = ?
       ORDER BY rowid
     `).all(eventId).map(tierFromRow);
-    return { ...JSON.parse(row.data_json), tiers };
+    return { ...JSON.parse(row.data_json), ownerId: row.owner_id, tiers };
   }
 
   listEvents() {
@@ -660,8 +663,8 @@ export class SQLiteRepository {
         throw new DomainError('VALIDATION', 'A valid event with ticket tiers is required.');
       }
       const result = this.#database.prepare(
-        'UPDATE events SET data_json = ? WHERE id = ?',
-      ).run(eventData(event), event.id);
+        'UPDATE events SET data_json = ?, owner_id = ? WHERE id = ?',
+      ).run(eventData(event), event.ownerId ?? null, event.id);
       if (result.changes !== 1) {
         throw new DomainError('NOT_FOUND', 'Event not found.');
       }
@@ -697,6 +700,14 @@ export class SQLiteRepository {
     return this.#bookingLookup.get(reference);
   }
 
+  listBookingsByAttendee(attendeeId) {
+    return this.#database.prepare(`
+      SELECT reference FROM bookings
+      WHERE attendee_id = ?
+      ORDER BY rowid
+    `).all(attendeeId).map(({ reference }) => this.#bookingLookup.get(reference));
+  }
+
   getBookingReferenceLookup() {
     return this.#bookingLookup;
   }
@@ -710,7 +721,8 @@ export class SQLiteRepository {
         quantity = ?,
         unit_price_kobo = ?,
         total_price_kobo = ?,
-        status = ?
+        status = ?,
+        attendee_id = ?
       WHERE reference = ?
     `).run(
       booking.id,
@@ -720,6 +732,7 @@ export class SQLiteRepository {
       booking.unitPriceKobo,
       booking.totalPriceKobo,
       booking.status,
+      booking.attendeeId ?? null,
       booking.reference,
     );
     if (result.changes !== 1) {

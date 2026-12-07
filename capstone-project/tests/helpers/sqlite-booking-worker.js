@@ -15,7 +15,7 @@ parentPort.once('message', async () => {
     const booking = await bookingService.create(workerData.eventId, {
       tierId: workerData.tierId,
       quantity: 1,
-    });
+    }, { id: workerData.attendeeId, role: 'attendee' });
     parentPort.postMessage({ type: 'result', outcome: 'booked', reference: booking.reference });
   } catch (error) {
     parentPort.postMessage({

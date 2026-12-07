@@ -86,6 +86,7 @@ export class InMemoryRepository {
     if (this.#events.has(event.id)) {
       throw new DomainError('DUPLICATE_EVENT', 'Event IDs must be unique.');
     }
+    event.ownerId ??= null;
     this.#events.set(event.id, event);
     return event;
   }
@@ -96,6 +97,11 @@ export class InMemoryRepository {
 
   listEvents() {
     return [...this.#events.values()];
+  }
+
+  listBookingsByAttendee(attendeeId) {
+    return this.#bookings.values()
+      .filter((booking) => booking.attendeeId === attendeeId);
   }
 
   saveEvent(event) {

@@ -7,7 +7,7 @@ Start the server with `npm start`. The examples below use `curl.exe` from Window
 - Successful responses use `{ "data": ... }`.
 - Errors use `{ "error": { "code": "...", "message": "..." } }`.
 - Event and tier creation return `201 Created`; search and state-changing actions return `200 OK`.
-- Validation errors return `400`; missing resources return `404`; sold-out, duplicate and invalid-state conflicts return `409`. Authentication failures return `401`; invalid CSRF tokens return `403`. Invalid JSON content types return `415`, oversized bodies return `413`, and unexpected errors return a generic `500`.
+- Validation errors return `400`; missing resources return `404`; sold-out, duplicate and invalid-state conflicts return `409`. Missing or invalid authentication returns `401`; wrong-role or wrong-owner actions return `403 FORBIDDEN`. Invalid CSRF tokens return `403`. Invalid JSON content types return `415`, oversized bodies return `413`, and unexpected errors return a generic `500`.
 - Monetary values use integer kobo. New events start as drafts; attendee search returns published events only.
 - `npm start` uses SQLite at `data/event-ticketing.sqlite` unless `TICKETING_DB_PATH` is set. Events, bookings and sessions persist across server restarts.
 
@@ -49,16 +49,22 @@ Logout requires a valid session and CSRF token. Success revokes the session and 
 
 ## Create an event
 
+Only organizers can create and manage events. To create an organizer account, save its session cookie separately from the attendee cookie:
+
 ```powershell
-curl.exe --% -i -X POST "http://localhost:3000/api/events" -H "Content-Type: application/json" -d "{\"title\":\"Community Tech Night\",\"city\":\"Lagos\",\"venue\":\"Civic Hall\",\"date\":\"2027-03-15T18:00:00.000Z\"}"
+curl.exe --% -i -c organizer-cookies.txt -X POST "http://localhost:3000/api/auth/signup" -H "Content-Type: application/json" -d "{\"role\":\"organizer\",\"fullName\":\"Ada Obi\",\"email\":\"organizer@example.com\",\"password\":\"Correct Horse 7!\",\"organization\":\"BuildHaus\"}"
 ```
 
-The `data` object contains the new event, including its generated `id`, empty `tiers`, and `publicationStatus: "draft"`.
+```powershell
+curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events" -H "Content-Type: application/json" -d "{\"title\":\"Community Tech Night\",\"city\":\"Lagos\",\"venue\":\"Civic Hall\",\"date\":\"2027-03-15T18:00:00.000Z\"}"
+```
+
+The `data` object contains the new event, including its generated `id`, empty `tiers`, `publicationStatus: "draft"`, and session-derived owner. Any `ownerId` in the request body is ignored.
 
 ## Add a ticket tier
 
 ```powershell
-curl.exe --% -i -X POST "http://localhost:3000/api/events/<EVENT_ID>/tiers" -H "Content-Type: application/json" -d "{\"name\":\"General\",\"priceKobo\":125000,\"capacity\":100}"
+curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/tiers" -H "Content-Type: application/json" -d "{\"name\":\"General\",\"priceKobo\":125000,\"capacity\":100}"
 ```
 
 The response contains the tier's generated `id`, `priceKobo`, `capacity`, and initial `sold: 0`.
@@ -68,8 +74,10 @@ The response contains the tier's generated `id`, `priceKobo`, `capacity`, and in
 Publishing does not require the event to have ticket tiers.
 
 ```powershell
-curl.exe --% -i -X POST "http://localhost:3000/api/events/<EVENT_ID>/publish"
+curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/publish"
 ```
+
+Only the event's owning organizer can add tiers or publish it. Legacy published events remain visible in search, but cannot be managed.
 
 ## Search published events
 
@@ -83,20 +91,29 @@ The response is `{ "data": [ ...published events... ] }`.
 
 ## Book tickets
 
-Bookings are allowed only for published events and require an available tier. Quantities must be whole numbers from 1 through 10.
+Bookings require an authenticated attendee, a published event and an available tier. Quantities must be whole numbers from 1 through 10. The attendee ID is taken from the session; request-body ownership fields are ignored.
 
 ```powershell
-curl.exe --% -i -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":2}"
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":2}"
 ```
 
 The response is `201 Created` with a pending booking, generated `reference`, and integer-kobo totals.
+
+## My tickets
+
+The attendee's private booking list is available at `/api/bookings/mine`; a booking reference does not grant access to another attendee's booking.
+
+```powershell
+curl.exe --% -i -b auth-cookies.txt "http://localhost:3000/api/bookings/mine"
+curl.exe --% -i -b auth-cookies.txt "http://localhost:3000/api/bookings/<BOOKING_REFERENCE>"
+```
 
 ## Make a mock payment
 
 This action has no payment credentials or external payment processing. It transitions a pending booking to paid.
 
 ```powershell
-curl.exe --% -i -X POST "http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/pay"
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/pay"
 ```
 
 The response contains the booking with `status: "paid"`.
@@ -106,8 +123,8 @@ The response contains the booking with `status: "paid"`.
 Only pending bookings can be cancelled in this build. Cancellation releases the booking's inventory. Paid-booking cancellation and refunds are later-build work. Use a second booking here; the booking paid in the previous example is no longer pending.
 
 ```powershell
-curl.exe --% -i -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":1}"
-curl.exe --% -i -X DELETE "http://localhost:3000/api/bookings/<PENDING_BOOKING_REFERENCE>"
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":1}"
+curl.exe --% -i -b auth-cookies.txt -X DELETE "http://localhost:3000/api/bookings/<PENDING_BOOKING_REFERENCE>"
 ```
 
 The response contains the booking with `status: "cancelled"`. A repeated cancellation or payment attempt after cancellation returns `409` with `INVALID_STATE`.
@@ -117,7 +134,7 @@ The response contains the booking with `status: "cancelled"`. A repeated cancell
 Invalid input:
 
 ```powershell
-curl.exe --% -i -X POST "http://localhost:3000/api/events" -H "Content-Type: application/json" -d "{\"title\":\"\",\"city\":\"Lagos\",\"venue\":\"Civic Hall\",\"date\":\"2027-03-15\"}"
+curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events" -H "Content-Type: application/json" -d "{\"title\":\"\",\"city\":\"Lagos\",\"venue\":\"Civic Hall\",\"date\":\"2027-03-15\"}"
 ```
 
 Insufficient inventory returns `409` with code `SOLD_OUT`. Unknown event, tier, or booking identifiers return `404`; unsupported methods on recognized routes return `405` with an `Allow` header. All API errors use the same JSON error envelope.

@@ -19,6 +19,10 @@ export class BookingReferenceLookup {
     return this.#bookings.get(reference);
   }
 
+  values() {
+    return [...this.#bookings.values()];
+  }
+
   has(reference) {
     return this.#bookings.has(reference);
   }

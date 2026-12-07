@@ -7,7 +7,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { SQLiteRepository } from '../src/data/sqlite-repository.js';
 import { addTicketTier, createEvent, publishEvent } from '../src/domain/event.js';
 import { createTicketTier } from '../src/domain/ticket-tier.js';
-import { BookingService } from '../src/services/booking-service.js';
 
 const BUILD_5_SCHEMA = `
   CREATE TABLE events (
@@ -81,39 +80,65 @@ function createBuild5Database(dbPath, schema = BUILD_5_SCHEMA) {
 
 async function seedBuild5Data(dbPath) {
   createBuild5Database(dbPath);
-  const repository = new SQLiteRepository({ dbPath, initialize: false });
+  const event = createEvent({
+    title: 'Legacy Event',
+    city: 'Lagos',
+    venue: 'Community Hall',
+    date: '2027-01-15T18:00:00.000Z',
+  });
+  const tier = createTicketTier({
+    name: 'General',
+    priceKobo: 1750,
+    capacity: 5,
+  });
+  addTicketTier(event, tier);
+  publishEvent(event);
+  tier.sold = 2;
+  const booking = {
+    id: 'legacy-booking-id',
+    reference: 'legacy-booking-reference',
+    eventId: event.id,
+    attendeeId: null,
+    tierId: tier.id,
+    quantity: 2,
+    unitPriceKobo: tier.priceKobo,
+    totalPriceKobo: tier.priceKobo * 2,
+    status: 'paid',
+  };
+
+  const database = new DatabaseSync(dbPath);
   try {
-    const event = createEvent({
-      title: 'Legacy Event',
-      city: 'Lagos',
-      venue: 'Community Hall',
-      date: '2027-01-15T18:00:00.000Z',
-    });
-    const tier = createTicketTier({
-      name: 'General',
-      priceKobo: 1750,
-      capacity: 5,
-    });
-    addTicketTier(event, tier);
-    publishEvent(event);
-    repository.addEvent(event);
-
-    const bookings = new BookingService(repository, {
-      referenceGenerator: () => 'legacy-booking-reference',
-    });
-    const booking = await bookings.create(event.id, {
-      tierId: tier.id,
-      quantity: 2,
-    });
-    await bookings.pay(booking.reference);
-
-    return {
-      event: repository.getEvent(event.id),
-      booking: repository.getBooking(booking.reference),
-    };
+    const { tiers, ...eventData } = event;
+    database.prepare('INSERT INTO events (id, data_json) VALUES (?, ?)')
+      .run(event.id, JSON.stringify(eventData));
+    database.prepare(`
+      INSERT INTO ticket_tiers (
+        event_id, tier_id, name, price_kobo, capacity, sold
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `).run(event.id, tier.id, tier.name, tier.priceKobo, tier.capacity, tier.sold);
+    database.prepare(`
+      INSERT INTO bookings (
+        reference, id, event_id, tier_id, quantity,
+        unit_price_kobo, total_price_kobo, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      booking.reference,
+      booking.id,
+      booking.eventId,
+      booking.tierId,
+      booking.quantity,
+      booking.unitPriceKobo,
+      booking.totalPriceKobo,
+      booking.status,
+    );
   } finally {
-    repository.close();
+    database.close();
   }
+
+  return {
+    event: { ...event, ownerId: null },
+    booking,
+  };
 }
 
 async function seedVersionOneData(dbPath) {
@@ -139,7 +164,12 @@ async function seedVersionOneData(dbPath) {
   } finally {
     database.close();
   }
-  return { ...data, user };
+  return {
+    ...data,
+    event: { ...data.event, ownerId: user.id },
+    booking: { ...data.booking, attendeeId: user.id },
+    user,
+  };
 }
 
 test('fresh SQLite databases migrate through version 2 with users and sessions', async (t) => {

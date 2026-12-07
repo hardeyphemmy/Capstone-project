@@ -29,6 +29,7 @@ const DOMAIN_ERROR_STATUS = Object.freeze({
   DUPLICATE_REFERENCE: 409,
   DUPLICATE_EVENT: 409,
   DUPLICATE_EMAIL: 409,
+  FORBIDDEN: 403,
   INVALID_CREDENTIALS: 401,
   INVALID_SESSION: 401,
   INVALID_CSRF_TOKEN: 403,
@@ -81,15 +82,17 @@ export function createApiRouter({
   referenceGenerator,
 } = {}) {
   const bookingService = new BookingService(repository, { referenceGenerator });
+  const sessionService = new SessionService(repository);
   const eventRoutes = createEventRoutes({
     eventService: new EventService(repository),
     bookingService,
+    sessionService,
   });
-  const bookingRoutes = createBookingRoutes({ bookingService });
+  const bookingRoutes = createBookingRoutes({ bookingService, sessionService });
   const authRoutes = createAuthRoutes({
     signupService: new SignupService(repository),
     loginService: new LoginService(repository),
-    sessionService: new SessionService(repository),
+    sessionService,
   });
 
   return async function routeApiRequest(req, res) {
@@ -138,6 +141,8 @@ export function createApiRouter({
       const status = DOMAIN_ERROR_STATUS[error.code];
       if (status === undefined) throw error;
       const headers = path.pathname.startsWith('/api/auth/')
+        || path.pathname.startsWith('/api/bookings/')
+        || /^\/api\/events\/[^/]+\/bookings$/.test(path.pathname)
         ? { 'Cache-Control': 'no-store' }
         : {};
       sendJsonError(res, status, error.code, error.message, headers, { head });
