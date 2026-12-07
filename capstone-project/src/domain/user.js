@@ -16,7 +16,7 @@ export function normalizeUserEmail(value) {
   return email;
 }
 
-export function prepareNewUser(input = {}) {
+export function prepareNewUserProfile(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new DomainError('VALIDATION', 'User details must be an object.');
   }
@@ -26,13 +26,6 @@ export function prepareNewUser(input = {}) {
     throw new DomainError('VALIDATION', 'Full name must be between 2 and 120 characters.');
   }
 
-  if (
-    typeof input.passwordHash !== 'string'
-    || input.passwordHash.trim() === ''
-    || input.passwordHash.length > 512
-  ) {
-    throw new DomainError('VALIDATION', 'A password hash is required.');
-  }
   if (!USER_ROLES.includes(input.role)) {
     throw new DomainError('VALIDATION', 'A supported user role is required.');
   }
@@ -54,10 +47,32 @@ export function prepareNewUser(input = {}) {
   return {
     fullName,
     email: normalizeUserEmail(input.email),
-    passwordHash: input.passwordHash,
     role: input.role,
     organization,
   };
+}
+
+export function prepareSignupProfile(input = {}) {
+  const profile = prepareNewUserProfile(input);
+  if (profile.role !== 'attendee' && profile.role !== 'organizer') {
+    throw new DomainError(
+      'VALIDATION',
+      'Public signup is only available to attendee and organizer accounts.',
+    );
+  }
+  return profile;
+}
+
+export function prepareNewUser(input = {}) {
+  const profile = prepareNewUserProfile(input);
+  if (
+    typeof input.passwordHash !== 'string'
+    || input.passwordHash.trim() === ''
+    || input.passwordHash.length > 512
+  ) {
+    throw new DomainError('VALIDATION', 'A password hash is required.');
+  }
+  return { ...profile, passwordHash: input.passwordHash };
 }
 
 export function toPublicUser(user) {

@@ -238,3 +238,15 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused password utility tests: 4 passed, 0 failed.
 - `npm test`: 122 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7 Stage 2B: signup service
+
+- Added a repository-backed signup service that validates the public profile, permits attendee and organizer roles only, hashes valid passwords, creates the user, and returns a public user mapping.
+- Reused the user-profile validation and password policy helpers. Signup passes only normalized profile fields and the generated hash to the repository; client-supplied identity and ownership fields are not forwarded.
+- Added focused tests for attendee and organizer signup, validation failures, role restrictions, duplicate email handling, password hashing and public response secrecy. No login, session, route, middleware or frontend behavior was added.
+
+### Verification
+
+- Focused signup service tests: 5 passed, 0 failed.
+- `npm test`: 128 tests passed, 0 failed.
+- `git diff --check`: passed.
