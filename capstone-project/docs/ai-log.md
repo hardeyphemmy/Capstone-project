@@ -226,3 +226,15 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused migration and repository tests: 22 passed, 0 failed.
 - `npm test`: 118 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7 Stage 2A: password hashing utility
+
+- Added an HTTP- and repository-independent password utility using Node's asynchronous built-in `scrypt`. The versioned `scrypt$v1` format stores fixed cost parameters, a random 16-byte salt and a 64-byte derived key.
+- Passwords are accepted as provided (without trimming), with a minimum of 8 characters and maximum of 1024 UTF-8 bytes. Malformed and unsupported hashes fail verification; derived keys are compared with `timingSafeEqual` after length validation.
+- The installed Node.js version was v26.13.1, meeting the package requirement of Node.js >=22.13.0. No dependencies or package versions were changed.
+
+### Verification
+
+- Focused password utility tests: 4 passed, 0 failed.
+- `npm test`: 122 tests passed, 0 failed.
+- `git diff --check`: passed.

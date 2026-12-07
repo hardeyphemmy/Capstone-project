@@ -33,6 +33,10 @@ The SQLite schema is versioned with `PRAGMA user_version`. Existing Build 5 data
 
 The SQLite and in-memory repositories expose matching user and session operations. Public user lookup and creation return only profile fields; password hashes are excluded. The internal `findUserCredentialsByEmail` lookup returns the stored password hash for future authentication-service use and must not be used for public responses. Session records are internal persistence data and store a hash rather than a raw CSRF token. Existing event and booking rows retain null ownership; migration never assigns legacy records to a user. Password hashing, token signing, authentication and authorization workflows, refunds, and frontend API integration are not part of this database foundation.
 
+### Password hashing utility
+
+`src/security/passwords.js` provides asynchronous password hashing and verification using Node's built-in `scrypt`. Its versioned `scrypt$v1` encoding includes the fixed cost parameters, a random 16-byte salt, and a 64-byte derived key. The utility accepts passwords from 8 characters through 1024 UTF-8 bytes without trimming or normalizing them. Unsupported or malformed stored encodings fail verification; this utility does not implement account or session workflows.
+
 ## Booking lifecycle
 
 ```mermaid
