@@ -504,6 +504,23 @@ export class SQLiteRepository {
     return row ? toPublicUser(row) : undefined;
   }
 
+  findUserCredentialsByEmail(email) {
+    const normalizedEmail = normalizeUserEmail(email);
+    const row = this.#database.prepare(`
+      SELECT
+        id,
+        full_name AS fullName,
+        email,
+        password_hash AS passwordHash,
+        organization,
+        role,
+        created_at AS createdAt
+      FROM users
+      WHERE email = ?
+    `).get(normalizedEmail);
+    return row ? { ...row } : undefined;
+  }
+
   findUserById(userId) {
     const row = this.#database.prepare(`
       SELECT id, full_name, email, organization, role, created_at

@@ -39,6 +39,22 @@ test('user and session repository methods behave consistently across adapters', 
         assert.deepEqual(repository.findUserByEmail('ADA@example.com'), user);
         assert.deepEqual(repository.findUserById(user.id), user);
         assert.equal(repository.findUserById('missing-user'), undefined);
+        assert.deepEqual(
+          repository.findUserCredentialsByEmail(' ADA@EXAMPLE.COM '),
+          {
+            id: user.id,
+            fullName: 'Ada Obi',
+            email: 'ada@example.com',
+            passwordHash: 'stored-hash-not-plaintext',
+            organization: 'BuildHaus',
+            role: 'organizer',
+            createdAt: user.createdAt,
+          },
+        );
+        assert.equal(
+          repository.findUserCredentialsByEmail('unknown@example.com'),
+          undefined,
+        );
         assert.throws(
           () => repository.createUser({
             fullName: 'Another User',

@@ -38,6 +38,13 @@ export class InMemoryRepository {
     return toPublicUser(this.#users.get(userId));
   }
 
+  findUserCredentialsByEmail(email) {
+    const normalizedEmail = normalizeUserEmail(email);
+    const userId = this.#userIdsByEmail.get(normalizedEmail);
+    const user = this.#users.get(userId);
+    return user ? { ...user } : undefined;
+  }
+
   findUserById(userId) {
     return toPublicUser(this.#users.get(userId));
   }
