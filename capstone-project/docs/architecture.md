@@ -29,7 +29,7 @@ Booking creation, payment, and cancellation run within repository transactions. 
 
 ### SQLite schema migrations
 
-The SQLite schema is versioned with `PRAGMA user_version`. Existing Build 5 databases are version 0; startup applies migration 1 under `BEGIN IMMEDIATE`, creating a strict `users` table and adding nullable `events.owner_id` and `bookings.attendee_id` foreign keys plus lookup indexes. The version is committed with the schema changes so a failed migration rolls back and can safely be retried. Unsupported schema versions fail startup rather than being silently reinterpreted.
+The SQLite schema is versioned with `PRAGMA user_version`. Existing Build 5 databases are version 0. Before changing a version 0 database, startup validates the expected Build 5 tables, columns, strictness, keys, foreign keys, uniqueness and checks. Fresh database table creation and migration 1 run together under `BEGIN IMMEDIATE`; migration 1 creates a strict `users` table and adds nullable `events.owner_id` and `bookings.attendee_id` foreign keys plus lookup indexes. The version is committed with the schema changes so any failure rolls back the full initialization and can safely be retried. Unsupported or incompatible schemas fail startup rather than being silently reinterpreted.
 
 Existing event and booking rows retain null ownership; migration never assigns legacy records to a user. Authentication and authorization workflows, refunds, and frontend API integration are not part of this database foundation.
 

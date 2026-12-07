@@ -5,6 +5,40 @@ import { DomainError } from '../domain/errors.js';
 
 const ASYNC_FUNCTION_PROTOTYPE = Object.getPrototypeOf(async function () {});
 const CURRENT_SCHEMA_VERSION = 1;
+const BUILD_5_TABLE_NAMES = ['bookings', 'events', 'ticket_tiers'];
+const BUILD_5_COLUMNS = {
+  events: [
+    ['id', 'TEXT', 1, 1],
+    ['data_json', 'TEXT', 1, 0],
+  ],
+  ticket_tiers: [
+    ['event_id', 'TEXT', 1, 1],
+    ['tier_id', 'TEXT', 1, 2],
+    ['name', 'TEXT', 1, 0],
+    ['price_kobo', 'INTEGER', 1, 0],
+    ['capacity', 'INTEGER', 1, 0],
+    ['sold', 'INTEGER', 1, 0],
+  ],
+  bookings: [
+    ['reference', 'TEXT', 1, 1],
+    ['id', 'TEXT', 1, 0],
+    ['event_id', 'TEXT', 1, 0],
+    ['tier_id', 'TEXT', 1, 0],
+    ['quantity', 'INTEGER', 1, 0],
+    ['unit_price_kobo', 'INTEGER', 1, 0],
+    ['total_price_kobo', 'INTEGER', 1, 0],
+    ['status', 'TEXT', 1, 0],
+  ],
+};
+const BUILD_5_CHECKS = [
+  ['ticket_tiers', /check\s*\(\s*price_kobo\s*>=\s*0\s*\)/],
+  ['ticket_tiers', /check\s*\(\s*capacity\s*>=\s*1\s*\)/],
+  ['ticket_tiers', /check\s*\(\s*sold\s*>=\s*0\s+and\s+sold\s*<=\s*capacity\s*\)/],
+  ['bookings', /check\s*\(\s*quantity\s+between\s+1\s+and\s+10\s*\)/],
+  ['bookings', /check\s*\(\s*unit_price_kobo\s*>=\s*0\s*\)/],
+  ['bookings', /check\s*\(\s*total_price_kobo\s*>=\s*0\s*\)/],
+  ['bookings', /check\s*\(\s*status\s+in\s*\(\s*'pending'\s*,\s*'paid'\s*,\s*'cancelled'\s*,\s*'expired'\s*\)\s*\)/],
+];
 
 function isUniqueConstraint(error) {
   return typeof error?.message === 'string'
@@ -139,8 +173,8 @@ export class SQLiteRepository {
       this.#database.exec('PRAGMA foreign_keys = ON;');
       this.#database.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
       if (initialize) {
-        this.#database.exec('PRAGMA journal_mode = WAL;');
         this.#initializeSchema();
+        this.#database.exec('PRAGMA journal_mode = WAL;');
       }
     } catch (error) {
       try {
@@ -161,6 +195,47 @@ export class SQLiteRepository {
     this.#assertSupportedSchemaVersion(schemaVersion);
     if (schemaVersion === CURRENT_SCHEMA_VERSION) return;
 
+    this.#database.exec('BEGIN IMMEDIATE;');
+    try {
+      const currentVersion = this.#schemaVersion();
+      this.#assertSupportedSchemaVersion(currentVersion);
+      if (currentVersion === CURRENT_SCHEMA_VERSION) {
+        this.#database.exec('COMMIT;');
+        return;
+      }
+
+      const existingSchemaObjects = this.#database.prepare(`
+        SELECT type, name
+        FROM sqlite_master
+        WHERE type IN ('table', 'view', 'trigger', 'index')
+          AND name NOT LIKE 'sqlite_%'
+        ORDER BY type, name
+      `).all();
+      const existingTables = existingSchemaObjects
+        .filter(({ type }) => type === 'table')
+        .map(({ name }) => name);
+
+      if (existingSchemaObjects.length === 0) {
+        this.#createBuild5Schema();
+      } else {
+        this.#validateBuild5Schema(existingTables);
+      }
+      this.#migrateToVersionOne();
+      this.#database.exec('COMMIT;');
+    } catch (error) {
+      try {
+        this.#database.exec('ROLLBACK;');
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          'SQLite initialization and rollback failed.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  #createBuild5Schema() {
     this.#database.exec(`
       CREATE TABLE IF NOT EXISTS events (
         id TEXT PRIMARY KEY NOT NULL,
@@ -193,8 +268,6 @@ export class SQLiteRepository {
           REFERENCES ticket_tiers(event_id, tier_id)
       ) STRICT;
     `);
-
-    this.#migrateToVersionOne();
   }
 
   #schemaVersion() {
@@ -209,49 +282,125 @@ export class SQLiteRepository {
     }
   }
 
-  #migrateToVersionOne() {
-    this.#database.exec('BEGIN IMMEDIATE;');
-    try {
-      const currentVersion = this.#schemaVersion();
-      this.#assertSupportedSchemaVersion(currentVersion);
-      if (currentVersion === CURRENT_SCHEMA_VERSION) {
-        this.#database.exec('COMMIT;');
-        return;
-      }
+  #validateBuild5Schema(existingTables) {
+    if (JSON.stringify(existingTables) !== JSON.stringify(BUILD_5_TABLE_NAMES)) {
+      throw new Error(
+        `Incompatible version 0 SQLite schema: expected Build 5 tables `
+        + `${BUILD_5_TABLE_NAMES.join(', ')}, found ${existingTables.join(', ') || 'none'}.`,
+      );
+    }
 
-      this.#database.exec(`
-        CREATE TABLE users (
-          id TEXT PRIMARY KEY NOT NULL,
-          email TEXT NOT NULL COLLATE NOCASE UNIQUE
-            CHECK (email = lower(trim(email))),
-          password_hash TEXT NOT NULL,
-          role TEXT NOT NULL CHECK (role IN ('attendee', 'organizer', 'staff')),
-          created_at TEXT NOT NULL
-            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-        ) STRICT;
-
-        ALTER TABLE events
-          ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT;
-        ALTER TABLE bookings
-          ADD COLUMN attendee_id TEXT REFERENCES users(id) ON DELETE RESTRICT;
-
-        CREATE INDEX events_owner_id_idx ON events(owner_id);
-        CREATE INDEX bookings_attendee_id_idx ON bookings(attendee_id);
-
-        PRAGMA user_version = 1;
-      `);
-      this.#database.exec('COMMIT;');
-    } catch (error) {
-      try {
-        this.#database.exec('ROLLBACK;');
-      } catch (rollbackError) {
-        throw new AggregateError(
-          [error, rollbackError],
-          'SQLite migration and rollback failed.',
+    for (const [tableName, expectedColumns] of Object.entries(BUILD_5_COLUMNS)) {
+      const columns = this.#database.prepare(`PRAGMA table_info("${tableName}")`).all();
+      const actualColumns = columns.map(({ name, type, notnull, pk }) => [
+        name,
+        type.toUpperCase(),
+        notnull,
+        pk,
+      ]);
+      if (JSON.stringify(actualColumns) !== JSON.stringify(expectedColumns)) {
+        throw new Error(
+          `Incompatible version 0 SQLite schema: unexpected columns or primary key in ${tableName}.`,
         );
       }
-      throw error;
+
+      const tableInfo = this.#database.prepare(`
+        SELECT strict FROM pragma_table_list
+        WHERE name = ? AND type = 'table'
+      `).get(tableName);
+      if (tableInfo?.strict !== 1) {
+        throw new Error(
+          `Incompatible version 0 SQLite schema: ${tableName} must be a STRICT table.`,
+        );
+      }
+
+      const definition = this.#database.prepare(`
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?
+      `).get(tableName)?.sql?.toLowerCase().replace(/\s+/g, ' ');
+      for (const [checkedTable, constraint] of BUILD_5_CHECKS) {
+        if (checkedTable === tableName && !constraint.test(definition ?? '')) {
+          throw new Error(
+            `Incompatible version 0 SQLite schema: required CHECK constraint is missing from ${tableName}.`,
+          );
+        }
+      }
+      const expectedCheckCount = BUILD_5_CHECKS
+        .filter(([checkedTable]) => checkedTable === tableName).length;
+      const actualCheckCount = (definition?.match(/\bcheck\s*\(/g) ?? []).length;
+      if (actualCheckCount !== expectedCheckCount) {
+        throw new Error(
+          `Incompatible version 0 SQLite schema: unexpected CHECK constraints in ${tableName}.`,
+        );
+      }
     }
+
+    this.#assertBuild5ForeignKeys('events', []);
+    this.#assertBuild5ForeignKeys('ticket_tiers', [
+      ['events', 'event_id', 'id', 'NO ACTION', 'CASCADE'],
+    ]);
+    this.#assertBuild5ForeignKeys('bookings', [
+      ['ticket_tiers', 'event_id', 'event_id', 'NO ACTION', 'NO ACTION'],
+      ['ticket_tiers', 'tier_id', 'tier_id', 'NO ACTION', 'NO ACTION'],
+    ]);
+    if (!this.#hasUniqueIndex('bookings', ['id'])) {
+      throw new Error(
+        'Incompatible version 0 SQLite schema: bookings.id must be unique.',
+      );
+    }
+  }
+
+  #assertBuild5ForeignKeys(tableName, expected) {
+    const actual = this.#database.prepare(`PRAGMA foreign_key_list("${tableName}")`).all()
+      .map(({ table, from, to, on_update, on_delete }) => [
+        table,
+        from,
+        to,
+        on_update,
+        on_delete,
+      ])
+      .sort((left, right) => left[1].localeCompare(right[1]));
+    const normalizedExpected = [...expected]
+      .sort((left, right) => left[1].localeCompare(right[1]));
+    if (JSON.stringify(actual) !== JSON.stringify(normalizedExpected)) {
+      throw new Error(
+        `Incompatible version 0 SQLite schema: unexpected foreign keys in ${tableName}.`,
+      );
+    }
+  }
+
+  #hasUniqueIndex(tableName, expectedColumns) {
+    return this.#database.prepare(`PRAGMA index_list("${tableName}")`).all()
+      .filter(({ unique, partial }) => unique === 1 && partial === 0)
+      .some(({ name }) => {
+        const escapedName = name.replace(/"/g, '""');
+        const columns = this.#database.prepare(`PRAGMA index_info("${escapedName}")`).all()
+          .map(({ name: columnName }) => columnName);
+        return JSON.stringify(columns) === JSON.stringify(expectedColumns);
+      });
+  }
+
+  #migrateToVersionOne() {
+    this.#database.exec(`
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY NOT NULL,
+        email TEXT NOT NULL COLLATE NOCASE UNIQUE
+          CHECK (email = lower(trim(email))),
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('attendee', 'organizer', 'staff')),
+        created_at TEXT NOT NULL
+          DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      ) STRICT;
+
+      ALTER TABLE events
+        ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT;
+      ALTER TABLE bookings
+        ADD COLUMN attendee_id TEXT REFERENCES users(id) ON DELETE RESTRICT;
+
+      CREATE INDEX events_owner_id_idx ON events(owner_id);
+      CREATE INDEX bookings_attendee_id_idx ON bookings(attendee_id);
+
+      PRAGMA user_version = 1;
+    `);
   }
 
   transaction(work) {

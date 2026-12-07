@@ -189,3 +189,16 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused migration tests: 6 passed, 0 failed.
 - `npm test`: 102 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7 migration hardening
+
+- Made fresh Build 5 schema creation and migration 1 one `BEGIN IMMEDIATE` transaction. Initialization rollback removes all newly created tables and leaves `user_version` unchanged.
+- Added version 0 validation for the exact expected Build 5 tables and columns, strict tables, primary keys, foreign keys, unique booking IDs and required `CHECK` constraints. Incompatible schemas are rejected before schema changes.
+- Added regressions for fresh-initialization rollback, incompatible schemas (including missing keys, foreign keys and checks), valid legacy migration, and reopening version 1 databases.
+- Authentication and frontend behavior remain unchanged.
+
+### Verification
+
+- Focused SQLite migration tests: 13 passed, 0 failed.
+- `npm test`: 109 tests passed, 0 failed.
+- `git diff --check`: passed.

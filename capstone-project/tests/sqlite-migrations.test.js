@@ -48,10 +48,10 @@ async function createDatabasePath(t) {
   return join(directory, 'events.sqlite');
 }
 
-function createBuild5Database(dbPath) {
+function createBuild5Database(dbPath, schema = BUILD_5_SCHEMA) {
   const database = new DatabaseSync(dbPath);
   try {
-    database.exec(BUILD_5_SCHEMA);
+    database.exec(schema);
   } finally {
     database.close();
   }
@@ -193,6 +193,117 @@ test('migration preserves all Build 5 events, tiers, bookings and inventory', as
   }
 });
 
+test('failed fresh SQLite initialization rolls back tables and schema version', async (t) => {
+  const dbPath = await createDatabasePath(t);
+  const originalExec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (typeof sql === 'string' && sql.includes('CREATE INDEX bookings_attendee_id_idx')) {
+      throw new Error('injected migration failure');
+    }
+    return originalExec.call(this, sql);
+  };
+
+  try {
+    assert.throws(
+      () => new SQLiteRepository({ dbPath }),
+      /injected migration failure/,
+    );
+  } finally {
+    DatabaseSync.prototype.exec = originalExec;
+  }
+
+  const database = new DatabaseSync(dbPath);
+  try {
+    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 0);
+    assert.deepEqual(
+      database.prepare(`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+        ORDER BY name
+      `).all(),
+      [],
+    );
+  } finally {
+    database.close();
+  }
+});
+
+test('incompatible version 0 schemas are rejected without modification', async (t) => {
+  const incompatibleSchemas = [
+    [
+      'extra column',
+      BUILD_5_SCHEMA.replace(
+        'data_json TEXT NOT NULL',
+        'data_json TEXT NOT NULL, unexpected TEXT',
+      ),
+      /unexpected columns or primary key in events/,
+    ],
+    [
+      'missing primary key',
+      BUILD_5_SCHEMA.replace('id TEXT PRIMARY KEY NOT NULL', 'id TEXT NOT NULL'),
+      /unexpected columns or primary key in events/,
+    ],
+    [
+      'missing foreign key',
+      BUILD_5_SCHEMA.replace(
+        'PRIMARY KEY (event_id, tier_id),\n'
+        + '    FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE',
+        'PRIMARY KEY (event_id, tier_id)',
+      ),
+      /unexpected foreign keys in ticket_tiers/,
+    ],
+    [
+      'missing CHECK constraint',
+      BUILD_5_SCHEMA.replace(
+        'capacity INTEGER NOT NULL CHECK (capacity >= 1)',
+        'capacity INTEGER NOT NULL',
+      ),
+      /required CHECK constraint is missing from ticket_tiers/,
+    ],
+    [
+      'missing unique booking ID',
+      BUILD_5_SCHEMA.replace('id TEXT NOT NULL UNIQUE', 'id TEXT NOT NULL'),
+      /bookings.id must be unique/,
+    ],
+  ];
+
+  for (const [description, schema, errorPattern] of incompatibleSchemas) {
+    await t.test(description, async (subtest) => {
+      const dbPath = await createDatabasePath(subtest);
+      createBuild5Database(dbPath, schema);
+      const database = new DatabaseSync(dbPath);
+      const originalSchema = database.prepare(`
+        SELECT type, name, sql
+        FROM sqlite_master
+        WHERE name NOT LIKE 'sqlite_%'
+        ORDER BY type, name
+      `).all();
+      database.close();
+
+      assert.throws(
+        () => new SQLiteRepository({ dbPath }),
+        errorPattern,
+      );
+
+      const verificationDatabase = new DatabaseSync(dbPath);
+      try {
+        assert.equal(verificationDatabase.prepare('PRAGMA user_version').get().user_version, 0);
+        assert.deepEqual(
+          verificationDatabase.prepare(`
+            SELECT type, name, sql
+            FROM sqlite_master
+            WHERE name NOT LIKE 'sqlite_%'
+            ORDER BY type, name
+          `).all(),
+          originalSchema,
+        );
+      } finally {
+        verificationDatabase.close();
+      }
+    });
+  }
+});
+
 test('reopening a version 1 database preserves schema and ownership data', async (t) => {
   const dbPath = await createDatabasePath(t);
   const before = await seedBuild5Data(dbPath);
@@ -299,16 +410,22 @@ test('unknown or future SQLite schema versions are rejected before initializatio
   }
 });
 
-test('failed migration rolls back its DDL and leaves schema version unchanged', async (t) => {
+test('failed Build 5 migration rolls back its preceding DDL', async (t) => {
   const dbPath = await createDatabasePath(t);
   createBuild5Database(dbPath);
   const database = new DatabaseSync(dbPath);
-  database.exec('ALTER TABLE events ADD COLUMN owner_id TEXT;');
+  database.exec('CREATE INDEX events_owner_id_idx ON events(id);');
+  const originalSchema = database.prepare(`
+    SELECT type, name, sql
+    FROM sqlite_master
+    WHERE name NOT LIKE 'sqlite_%'
+    ORDER BY type, name
+  `).all();
   database.close();
 
   assert.throws(
     () => new SQLiteRepository({ dbPath }),
-    /duplicate column name: owner_id/i,
+    /index events_owner_id_idx already exists/i,
   );
 
   const verificationDatabase = new DatabaseSync(dbPath);
@@ -320,9 +437,18 @@ test('failed migration rolls back its DDL and leaves schema version unchanged', 
       ).get().count,
       0,
     );
+    assert.deepEqual(
+      verificationDatabase.prepare(`
+        SELECT type, name, sql
+        FROM sqlite_master
+        WHERE name NOT LIKE 'sqlite_%'
+        ORDER BY type, name
+      `).all(),
+      originalSchema,
+    );
     assert.equal(
-      verificationDatabase.prepare("SELECT name FROM pragma_index_list('events')").all()
-        .some(({ name }) => name === 'events_owner_id_idx'),
+      verificationDatabase.prepare('PRAGMA table_info(events)').all()
+        .some(({ name }) => name === 'owner_id'),
       false,
     );
   } finally {
