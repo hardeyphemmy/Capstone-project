@@ -147,12 +147,17 @@ test('path traversal cannot expose private project files', async () => {
 test('symlinks in public directories cannot expose private files', async (t) => {
   const linkName = `.test-private-${randomUUID()}`;
   const linkPath = resolve(APP_ROOT, 'assets', linkName);
-  const privateFile = resolve(APP_ROOT, 'package.json');
+  const isWindows = process.platform === 'win32';
+  const privateTarget = isWindows ? APP_ROOT : resolve(APP_ROOT, 'package.json');
+  const symlinkType = isWindows ? 'junction' : 'file';
+  const requestPath = isWindows
+    ? `/assets/${linkName}/package.json`
+    : `/assets/${linkName}`;
 
   try {
-    await symlink(privateFile, linkPath, 'file');
+    await symlink(privateTarget, linkPath, symlinkType);
   } catch (error) {
-    if (['EACCES', 'EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM'].includes(error.code)) {
+    if (['EACCES', 'EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM'].includes(error.code)) {
       t.skip(`The operating system does not allow creating this symlink (${error.code}).`);
       return;
     }
@@ -160,7 +165,7 @@ test('symlinks in public directories cannot expose private files', async (t) => 
   }
 
   try {
-    const response = await fetch(`${baseUrl}/assets/${linkName}`);
+    const response = await fetch(`${baseUrl}${requestPath}`);
     assert.equal(response.status, 404);
     assert.equal(response.headers.get('content-type'), 'text/plain');
     assert.doesNotMatch(await response.text(), /event-ticketing-capstone/);
