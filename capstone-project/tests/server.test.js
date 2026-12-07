@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { symlink, unlink } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/server/app.js';
+import { routeApiRequest } from '../src/http/router.js';
 
 let server;
 let baseUrl;
+const APP_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
 before(async () => {
   server = createServer(createApp());
@@ -28,6 +34,16 @@ test('GET /health returns the health JSON response', async () => {
   assert.deepEqual(await response.json(), { status: 'ok' });
 });
 
+test('HEAD /health matches GET headers and has no body', async () => {
+  const getResponse = await fetch(`${baseUrl}/health`);
+  const headResponse = await fetch(`${baseUrl}/health`, { method: 'HEAD' });
+
+  assert.equal(headResponse.status, getResponse.status);
+  assert.equal(headResponse.headers.get('content-type'), getResponse.headers.get('content-type'));
+  assert.equal(headResponse.headers.get('content-length'), getResponse.headers.get('content-length'));
+  assert.equal(await headResponse.text(), '');
+});
+
 test('unknown API routes return a JSON 404', async () => {
   const response = await fetch(`${baseUrl}/api/unknown`);
   assert.equal(response.status, 404);
@@ -40,8 +56,42 @@ test('unknown API routes return a JSON 404', async () => {
 test('unsupported methods on /health return 405', async () => {
   const response = await fetch(`${baseUrl}/health`, { method: 'POST' });
   assert.equal(response.status, 405);
-  assert.equal(response.headers.get('allow'), 'GET');
+  assert.equal(response.headers.get('allow'), 'GET, HEAD');
   assert.match(response.headers.get('content-type'), /^application\/json(?:;|$)/);
+});
+
+test('encoded API paths cannot fall through to static files', async () => {
+  const paths = [
+    '/api%2funknown',
+    '/api%2f..%2fpages/explore.html',
+    '/a%70i%2f..%2fpages/explore.html',
+  ];
+
+  for (const path of paths) {
+    const response = await fetch(`${baseUrl}${path}`);
+    assert.equal(response.status, 404, path);
+    assert.match(response.headers.get('content-type'), /^application\/json(?:;|$)/, path);
+    assert.deepEqual(await response.json(), {
+      error: { code: 'NOT_FOUND', message: 'API route not found.' },
+    });
+  }
+});
+
+test('malformed API paths return a safe JSON client error', async () => {
+  for (const path of ['/api/%ZZ', '/a%70i/%ZZ']) {
+    const response = await fetch(`${baseUrl}${path}`);
+    assert.equal(response.status, 400, path);
+    assert.match(response.headers.get('content-type'), /^application\/json(?:;|$)/, path);
+    assert.deepEqual(await response.json(), {
+      error: { code: 'VALIDATION', message: 'Malformed request path.' },
+    });
+  }
+});
+
+test('/apiary is not treated as an API route', async () => {
+  const response = await fetch(`${baseUrl}/apiary`);
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get('content-type'), 'text/plain');
 });
 
 test('existing frontend routes and assets remain available', async () => {
@@ -61,10 +111,30 @@ test('existing frontend routes and assets remain available', async () => {
   }
 });
 
+test('HEAD static files match GET headers and have no body', async () => {
+  const path = '/pages/explore.html';
+  const getResponse = await fetch(`${baseUrl}${path}`);
+  const headResponse = await fetch(`${baseUrl}${path}`, { method: 'HEAD' });
+
+  assert.equal(headResponse.status, getResponse.status);
+  assert.equal(headResponse.headers.get('content-type'), getResponse.headers.get('content-type'));
+  assert.equal(headResponse.headers.get('content-length'), getResponse.headers.get('content-length'));
+  assert.equal(headResponse.headers.get('cache-control'), getResponse.headers.get('cache-control'));
+  assert.equal(await headResponse.text(), '');
+});
+
 test('missing static files return 404', async () => {
   const response = await fetch(`${baseUrl}/pages/does-not-exist.html`);
   assert.equal(response.status, 404);
   assert.equal(response.headers.get('content-type'), 'text/plain');
+});
+
+test('private project paths are never served', async () => {
+  for (const path of ['/package.json', '/scripts/', '/tests/']) {
+    const response = await fetch(`${baseUrl}${path}`);
+    assert.equal(response.status, 404, path);
+    assert.equal(response.headers.get('content-type'), 'text/plain', path);
+  }
 });
 
 test('path traversal cannot expose private project files', async () => {
@@ -72,4 +142,66 @@ test('path traversal cannot expose private project files', async () => {
   assert.equal(response.status, 404);
   assert.equal(response.headers.get('content-type'), 'text/plain');
   assert.doesNotMatch(await response.text(), /event-ticketing-capstone/);
+});
+
+test('symlinks in public directories cannot expose private files', async (t) => {
+  const linkName = `.test-private-${randomUUID()}`;
+  const linkPath = resolve(APP_ROOT, 'assets', linkName);
+  const privateFile = resolve(APP_ROOT, 'package.json');
+
+  try {
+    await symlink(privateFile, linkPath, 'file');
+  } catch (error) {
+    if (['EACCES', 'EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM'].includes(error.code)) {
+      t.skip(`The operating system does not allow creating this symlink (${error.code}).`);
+      return;
+    }
+    throw error;
+  }
+
+  try {
+    const response = await fetch(`${baseUrl}/assets/${linkName}`);
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('content-type'), 'text/plain');
+    assert.doesNotMatch(await response.text(), /event-ticketing-capstone/);
+  } finally {
+    await unlink(linkPath);
+  }
+});
+
+test('unexpected API errors return generic JSON and remain available in server logs', async () => {
+  const internalError = new Error('C:\\private\\database.sqlite: query failed');
+  const originalConsoleError = console.error;
+  const logged = [];
+  const failingApiRouter = async (req, res) => {
+    if (req.url.startsWith('/api/failure')) throw internalError;
+    return routeApiRequest(req, res);
+  };
+  const failingServer = createServer(createApp({ apiRouter: failingApiRouter }));
+
+  console.error = (...args) => logged.push(args);
+  try {
+    await new Promise((resolve, reject) => {
+      failingServer.once('error', reject);
+      failingServer.listen(0, '127.0.0.1', resolve);
+    });
+
+    const response = await fetch(`http://127.0.0.1:${failingServer.address().port}/api/failure`);
+    const body = await response.text();
+
+    assert.equal(response.status, 500);
+    assert.match(response.headers.get('content-type'), /^application\/json(?:;|$)/);
+    assert.deepEqual(JSON.parse(body), {
+      error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred.' },
+    });
+    assert.doesNotMatch(body, /private|database\.sqlite|query failed/);
+    assert.ok(logged.some((args) => args.includes(internalError)));
+  } finally {
+    console.error = originalConsoleError;
+    if (failingServer.listening) {
+      await new Promise((resolve, reject) => {
+        failingServer.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  }
 });
