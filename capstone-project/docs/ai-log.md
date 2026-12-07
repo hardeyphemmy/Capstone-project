@@ -155,3 +155,22 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - `npm run benchmark`: passed; 2 warm-up and 6 measurement rounds completed. Observed medians were 911.28 ms for `Array.find` and 0.03 ms for `Map.get`; timings are environment-specific.
 - Live `npm start` smoke test: health returned 200; an event, tier, inventory count, and booking were available after restarting the server against the same SQLite file.
 - `git diff --check`: passed.
+
+## Build 6: Frontend mock checkout
+
+### Prompt used
+
+> Implement the Build 6 browser checkout on the existing sample data. Keep data access behind `js/api.js`; support pending mock bookings, a visible countdown, deterministic successful and declined card outcomes, retry after decline, and exact inventory release on expiry. Preserve browsing and sold-out behavior, add focused tests, and update the documentation and AI log without connecting to the backend API.
+
+### What was added
+
+- Implemented mock booking creation, integer-kobo totals, inventory reservation, payment state and idempotent expiry/release behind `js/api.js`. Mock checkout lasts five minutes.
+- Added a checkout screen to the event page with event/ticket summary, countdown, accessible mock-card form, decline-and-retry behavior, success confirmation and expiry state. The demo success number is `4242 4242 4242 4242`; the decline number is `4000 0000 0000 0002`. Card details are not saved and no real payment is processed.
+- Preserved existing event discovery, filters, sorting, ticket quantity controls and sold-out-tier presentation.
+- Added focused mock-checkout tests and documented the Build 6 acceptance criteria and demo card values.
+
+### Verification
+
+- `npm test`: 92 tests passed, 0 failed.
+- `git diff --check`: passed.
+- Browser smoke test: opened the Afrobeats event, confirmed the sold-out tier had no quantity controls, created checkout, observed the accessible decline message, retried with the success card and received the mock payment confirmation.

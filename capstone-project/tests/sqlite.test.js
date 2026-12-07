@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { Worker } from 'node:worker_threads';
+import { DatabaseSync } from 'node:sqlite';
 import { createApiRouter } from '../src/http/router.js';
 import { SQLiteRepository } from '../src/data/sqlite-repository.js';
 import { createApp } from '../src/server/app.js';
@@ -20,6 +21,48 @@ function postJson(baseUrl, path, body) {
     body: JSON.stringify(body),
   });
 }
+
+test('SQLite transactions reject async callbacks before invocation and recover from thenables', () => {
+  const repository = new SQLiteRepository({ dbPath: ':memory:' });
+  try {
+    let asyncCallbackInvoked = false;
+    assert.throws(
+      () => repository.transaction(async function () {
+        asyncCallbackInvoked = true;
+      }),
+      {
+        name: 'TypeError',
+        message: 'SQLiteRepository.transaction accepts synchronous callbacks only.',
+      },
+    );
+    assert.equal(asyncCallbackInvoked, false);
+
+    let thenableInvoked = false;
+    assert.throws(
+      () => repository.transaction(() => ({
+        then() {
+          thenableInvoked = true;
+        },
+      })),
+      {
+        name: 'TypeError',
+        message: 'SQLite transaction callbacks must be synchronous.',
+      },
+    );
+    assert.equal(thenableInvoked, false);
+
+    const event = createEvent({
+      title: 'Transaction Recovery',
+      city: 'Lagos',
+      venue: 'Community Hall',
+      date: '2027-01-15T18:00:00.000Z',
+    });
+    repository.transaction(() => repository.addEvent(event));
+    assert.equal(repository.getEvent(event.id).title, 'Transaction Recovery');
+  } finally {
+    repository.close();
+  }
+});
 
 async function withApiServer(repository, run) {
   const server = createServer(createApp({
@@ -140,6 +183,67 @@ test('SQLite duplicate references do not persist a second booking or inventory c
     assert.equal(repository.getEvent(event.id).tiers[0].sold, 1);
     assert.equal(repository.getBookingReferenceLookup().size(), 1);
     assert.equal(repository.getBooking(firstBooking.reference).status, 'pending');
+  } finally {
+    repository.close();
+  }
+});
+
+test('failed SQLite booking insertion rolls back the reserved inventory', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'ticketing-booking-rollback-'));
+  const dbPath = join(directory, 'events.sqlite');
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const repository = new SQLiteRepository({ dbPath });
+  try {
+    const event = createEvent({
+      title: 'Rollback Event',
+      city: 'Lagos',
+      venue: 'Community Hall',
+      date: '2027-01-15T18:00:00.000Z',
+    });
+    const tier = createTicketTier({ name: 'General', priceKobo: 1000, capacity: 2 });
+    addTicketTier(event, tier);
+    publishEvent(event);
+    repository.addEvent(event);
+
+    const triggerDatabase = new DatabaseSync(dbPath);
+    try {
+      triggerDatabase.exec(`
+        CREATE TRIGGER fail_booking_insert
+        BEFORE INSERT ON bookings
+        WHEN NEW.reference = 'forced-insert-failure'
+        BEGIN
+          SELECT RAISE(ABORT, 'injected booking insert failure');
+        END;
+
+        CREATE TRIGGER fail_inventory_compensation
+        BEFORE UPDATE OF sold ON ticket_tiers
+        WHEN NEW.sold < OLD.sold
+        BEGIN
+          SELECT RAISE(ABORT, 'injected inventory compensation failure');
+        END;
+      `);
+    } finally {
+      triggerDatabase.close();
+    }
+
+    const failingService = new BookingService(repository, {
+      referenceGenerator: () => 'forced-insert-failure',
+    });
+    await assert.rejects(
+      failingService.create(event.id, { tierId: tier.id, quantity: 1 }),
+      /injected inventory compensation failure/,
+    );
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 0);
+    assert.equal(repository.getBookingReferenceLookup().size(), 0);
+
+    const workingService = new BookingService(repository, {
+      referenceGenerator: () => 'valid-after-rollback',
+    });
+    const booking = await workingService.create(event.id, { tierId: tier.id, quantity: 1 });
+    assert.equal(booking.reference, 'valid-after-rollback');
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 1);
+    assert.equal(repository.getBookingReferenceLookup().size(), 1);
   } finally {
     repository.close();
   }

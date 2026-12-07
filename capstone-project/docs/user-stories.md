@@ -87,6 +87,40 @@ Each Build is one sprint. The "Build" column says which build finishes the story
   **Then** Node's built-in test runner executes the automated tests and exits successfully when they pass.
 - **Later work:** Build 9 adds CI that runs the tests automatically on every push.
 
+## Build 6 acceptance criteria
+
+### S05: Browse, filter and sort mock events
+
+- **Given** the sample event data
+  **When** an attendee opens Home or Explore
+  **Then** the existing event cards, search, filters and sorting continue to work without calling the backend API.
+- **Given** an event card
+  **When** an attendee opens it
+  **Then** the event details and available ticket tiers are shown.
+
+### S06: Select tickets and hold a mock checkout
+
+- **Given** a tier with enough tickets available
+  **When** an attendee selects quantities and starts checkout
+  **Then** a pending mock booking shows the event, selected ticket lines, integer-kobo total and a five-minute countdown.
+- **Given** a sold-out tier or a quantity greater than the remaining inventory
+  **When** an attendee tries to book it
+  **Then** the selection or booking is rejected and inventory is not changed.
+- **Given** a pending checkout whose countdown reaches zero
+  **When** the checkout expires
+  **Then** it cannot be paid and its reserved mock inventory is released exactly once.
+
+### S07: Pay using a mock card
+
+- **Given** a pending checkout before expiry
+  **When** an attendee submits `4242 4242 4242 4242`
+  **Then** the mock payment succeeds and a confirmation is shown; no real payment is processed.
+- **Given** a pending checkout before expiry
+  **When** an attendee submits `4000 0000 0000 0002`
+  **Then** an accessible decline message is shown, the pending checkout and inventory hold remain, and the attendee can retry.
+- **Given** either mock card flow
+  **Then** card details are used only to choose a deterministic demo outcome and are not saved or sent to the backend.
+
 ## Acceptance criteria for later-build stories
 
 ### S06: Book tickets

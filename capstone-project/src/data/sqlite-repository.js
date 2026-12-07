@@ -3,6 +3,8 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DomainError } from '../domain/errors.js';
 
+const ASYNC_FUNCTION_PROTOTYPE = Object.getPrototypeOf(async function () {});
+
 function isUniqueConstraint(error) {
   return typeof error?.message === 'string'
     && error.message.startsWith('UNIQUE constraint failed:');
@@ -179,6 +181,9 @@ export class SQLiteRepository {
   transaction(work) {
     if (typeof work !== 'function') {
       throw new TypeError('A transaction callback is required.');
+    }
+    if (Object.getPrototypeOf(work) === ASYNC_FUNCTION_PROTOTYPE) {
+      throw new TypeError('SQLiteRepository.transaction accepts synchronous callbacks only.');
     }
 
     const outermost = this.#transactionDepth === 0;

@@ -2,12 +2,16 @@
 // Pages call these functions and never import mock data directly, so the
 // real fetch() calls (Build 7) can replace the bodies without touching any page.
 //
-// Read-only functions return mock data after a short delay so loading states are real.
-// Anything that would change server state is NOT faked: it throws ApiError with
-// code NOT_IMPLEMENTED, and the UI says so plainly.
+// All frontend data stays behind this file, including the Build 6 mock checkout.
 import { buildEvents, CATEGORIES } from './data/events.js';
+import { MAX_TICKETS_PER_BOOKING } from './lib/booking.js';
 
 const LATENCY_MS = 350;
+export const CHECKOUT_DURATION_MS = 5 * 60 * 1000;
+export const MOCK_PAYMENT_CARDS = Object.freeze({
+  success: '4242424242424242',
+  decline: '4000000000000002',
+});
 
 export class ApiError extends Error {
   constructor(code, message) {
@@ -31,8 +35,24 @@ async function simulate(produce) {
 // Built once per page load so every call sees the same events.
 let cache;
 const allEvents = () => (cache ??= buildEvents());
+const bookings = new Map();
+let nextBookingId = 0;
 
 const clone = (value) => structuredClone(value);
+
+function findBooking(reference) {
+  const record = bookings.get(reference);
+  if (!record) throw new ApiError('BOOKING_NOT_FOUND', 'We could not find that checkout.');
+  return record;
+}
+
+function releaseBooking(record) {
+  if (record.booking.status !== 'pending') return;
+  for (const reservation of record.reservations) {
+    reservation.tier.sold -= reservation.quantity;
+  }
+  record.booking.status = 'expired';
+}
 
 /** All published events, soonest first. */
 export function listEvents() {
@@ -56,15 +76,132 @@ export function listCategories() {
 }
 
 export const NOT_IMPLEMENTED_MESSAGES = {
-  booking: 'Booking is not connected yet. Payments and ticket holds arrive in Builds 4 to 7.',
   login: 'Sign-in is not connected yet. Accounts and roles arrive in Build 7.',
   register: 'Account creation is not connected yet. Accounts and roles arrive in Build 7.',
 };
 
-// ---- Not built yet: these never pretend to succeed. ----
-export async function createBooking() {
-  await wait(LATENCY_MS);
-  throw new ApiError('NOT_IMPLEMENTED', NOT_IMPLEMENTED_MESSAGES.booking);
+/** Reserve selected mock tickets and create a pending checkout. */
+export function createBooking({ eventId, selection } = {}) {
+  return simulate(() => {
+    if (
+      typeof eventId !== 'string'
+      || !selection
+      || typeof selection !== 'object'
+      || Array.isArray(selection)
+    ) {
+      throw new ApiError('VALIDATION', 'Choose an event and ticket quantities to continue.');
+    }
+
+    const event = allEvents().find((candidate) => candidate.id === eventId);
+    if (!event) throw new ApiError('NOT_FOUND', 'We could not find that event.');
+
+    let totalQuantity = 0;
+    let totalPriceKobo = 0;
+    const reservations = [];
+    const lines = [];
+
+    for (const [tierId, quantity] of Object.entries(selection)) {
+      if (!Number.isSafeInteger(quantity) || quantity < 1) {
+        throw new ApiError('VALIDATION', 'Ticket quantities must be positive whole numbers.');
+      }
+      totalQuantity += quantity;
+      if (totalQuantity > MAX_TICKETS_PER_BOOKING) {
+        throw new ApiError('VALIDATION', `You can book up to ${MAX_TICKETS_PER_BOOKING} tickets.`);
+      }
+
+      const tier = event.tiers.find((candidate) => candidate.id === tierId);
+      if (!tier) throw new ApiError('NOT_FOUND', 'We could not find one of those ticket tiers.');
+      if (quantity > Math.max(0, tier.capacity - tier.sold)) {
+        throw new ApiError('SOLD_OUT', `${tier.name} does not have enough tickets available.`);
+      }
+
+      const lineKobo = tier.priceKobo * quantity;
+      if (!Number.isSafeInteger(lineKobo)) {
+        throw new ApiError('VALIDATION', 'The checkout total is outside the supported range.');
+      }
+      totalPriceKobo += lineKobo;
+      if (!Number.isSafeInteger(totalPriceKobo)) {
+        throw new ApiError('VALIDATION', 'The checkout total is outside the supported range.');
+      }
+      reservations.push({ tier, quantity });
+      lines.push({
+        tierId: tier.id,
+        name: tier.name,
+        quantity,
+        unitKobo: tier.priceKobo,
+        lineKobo,
+      });
+    }
+
+    if (totalQuantity < 1) {
+      throw new ApiError('VALIDATION', 'Select at least one ticket to continue.');
+    }
+
+    for (const reservation of reservations) {
+      reservation.tier.sold += reservation.quantity;
+    }
+
+    const createdAt = Date.now();
+    const reference = `MOCK-${createdAt.toString(36)}-${(++nextBookingId).toString(36)}`;
+    const booking = {
+      reference,
+      eventId: event.id,
+      eventTitle: event.title,
+      startsAt: event.startsAt,
+      lines,
+      totalQuantity,
+      totalPriceKobo,
+      status: 'pending',
+      createdAt,
+      expiresAt: createdAt + CHECKOUT_DURATION_MS,
+    };
+    bookings.set(reference, { booking, reservations });
+    return clone(booking);
+  });
+}
+
+/** Pay a pending mock checkout; only the documented demo cards are accepted. */
+export function payBooking(reference, { cardNumber } = {}) {
+  return simulate(() => {
+    const record = findBooking(reference);
+    if (record.booking.status === 'pending' && Date.now() >= record.booking.expiresAt) {
+      releaseBooking(record);
+      throw new ApiError('CHECKOUT_EXPIRED', 'This checkout expired. Choose tickets again to start a new checkout.');
+    }
+    if (record.booking.status === 'expired') {
+      throw new ApiError('CHECKOUT_EXPIRED', 'This checkout has expired. Choose tickets again to start a new checkout.');
+    }
+    if (record.booking.status !== 'pending') {
+      throw new ApiError('INVALID_STATE', 'This checkout can no longer be paid.');
+    }
+
+    const normalizedCard = typeof cardNumber === 'string'
+      ? cardNumber.replace(/\s/g, '')
+      : '';
+    if (normalizedCard === MOCK_PAYMENT_CARDS.decline) {
+      throw new ApiError('PAYMENT_DECLINED', 'The mock card was declined. Check the card number and try again.');
+    }
+    if (normalizedCard !== MOCK_PAYMENT_CARDS.success) {
+      throw new ApiError('PAYMENT_DECLINED', 'Use the documented mock success or decline card number.');
+    }
+
+    record.booking.status = 'paid';
+    return clone(record.booking);
+  });
+}
+
+/** Expire a pending checkout and release its mock inventory once. */
+export async function expireBooking(reference) {
+  const record = findBooking(reference);
+  if (record.booking.status === 'expired') return clone(record.booking);
+  if (record.booking.status !== 'pending') {
+    throw new ApiError('INVALID_STATE', 'Only a pending checkout can expire.');
+  }
+  if (Date.now() < record.booking.expiresAt) {
+    throw new ApiError('INVALID_STATE', 'This checkout has not expired yet.');
+  }
+  releaseBooking(record);
+  return clone(record.booking);
 }
 
 export async function login() {

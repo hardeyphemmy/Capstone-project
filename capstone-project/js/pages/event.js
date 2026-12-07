@@ -1,6 +1,6 @@
 import { initLayout } from '../components/layout.js';
 import { emptyState, errorState } from '../components/event-card.js';
-import { getEvent, createBooking, ApiError } from '../api.js';
+import { getEvent, createBooking, payBooking, expireBooking, ApiError, MOCK_PAYMENT_CARDS } from '../api.js';
 import { formatDayLong, formatTimeRange } from '../lib/dates.js';
 import { formatPrice, formatTotal, initials, pluralize } from '../lib/format.js';
 import { isTierSoldOut, isEventSoldOut, remaining, maxSelectable, setQuantity, summarize, MAX_TICKETS_PER_BOOKING } from '../lib/booking.js';
@@ -10,6 +10,180 @@ initLayout('explore');
 
 const root = $('#event-root');
 const eventId = new URLSearchParams(location.search).get('id');
+let checkoutTimer;
+
+function stopCheckoutTimer() {
+  if (checkoutTimer) clearInterval(checkoutTimer);
+  checkoutTimer = undefined;
+}
+
+function formatCountdown(milliseconds) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function checkoutLines(booking) {
+  return booking.lines.map((line) =>
+    el(
+      'li',
+      {},
+      el('span', { text: `${line.quantity} × ${line.name}` }),
+      el('span', { text: formatTotal(line.lineKobo) }),
+    ),
+  );
+}
+
+async function returnToEvent() {
+  root.setAttribute('aria-busy', 'true');
+  try {
+    renderEvent(await getEvent(eventId));
+  } catch (error) {
+    const message = error instanceof ApiError ? error.message : 'Something went wrong. Please try again.';
+    mount(root, errorState({ title: 'We could not reload this event', message, onRetry: returnToEvent }));
+    root.setAttribute('aria-busy', 'false');
+  }
+}
+
+function renderExpiredCheckout(booking) {
+  stopCheckoutTimer();
+  mount(
+    root,
+    el(
+      'section',
+      { class: 'checkout-result', 'aria-labelledby': 'checkout-expired-title' },
+      el('h1', { id: 'checkout-expired-title', text: 'Checkout expired' }),
+      el('p', { role: 'status', 'aria-live': 'polite', text: 'Your ticket hold was released. Choose tickets again to start a new checkout.' }),
+      el('p', { class: 'checkout-result__event', text: booking.eventTitle }),
+      el('button', { class: 'btn btn--dark', type: 'button', onclick: returnToEvent, text: 'Back to event' }),
+    ),
+  );
+  root.setAttribute('aria-busy', 'false');
+  announce('Checkout expired. The ticket hold was released.');
+}
+
+function renderPaymentConfirmation(booking) {
+  stopCheckoutTimer();
+  mount(
+    root,
+    el(
+      'section',
+      { class: 'checkout-result', 'aria-labelledby': 'payment-success-title' },
+      el('h1', { id: 'payment-success-title', text: 'Payment complete' }),
+      el('p', { role: 'status', 'aria-live': 'polite', text: 'Mock payment approved. No real payment was taken.' }),
+      el('p', { class: 'checkout-result__event', text: booking.eventTitle }),
+      el('ul', { class: 'checkout__lines' }, checkoutLines(booking)),
+      el('p', { class: 'checkout__total' }, el('span', { text: 'Total' }), el('span', { text: formatTotal(booking.totalPriceKobo) })),
+      el('p', { class: 'checkout-result__reference', text: `Mock booking reference: ${booking.reference}` }),
+      el('button', { class: 'btn btn--dark', type: 'button', onclick: returnToEvent, text: 'Back to event' }),
+    ),
+  );
+  root.setAttribute('aria-busy', 'false');
+  announce('Mock payment approved. No real payment was taken.');
+}
+
+async function expireCheckout(booking) {
+  stopCheckoutTimer();
+  try {
+    const expired = await expireBooking(booking.reference);
+    if (expired.status === 'paid') renderPaymentConfirmation(expired);
+    else renderExpiredCheckout(expired);
+  } catch (error) {
+    const message = error instanceof ApiError ? error.message : 'We could not complete checkout expiry.';
+    mount(root, errorState({ title: 'Checkout could not be completed', message, onRetry: () => expireCheckout(booking) }));
+    root.setAttribute('aria-busy', 'false');
+  }
+}
+
+function renderCheckout(booking) {
+  stopCheckoutTimer();
+
+  const countdown = el('span', { class: 'checkout__countdown-value' });
+  const feedback = el('p', { class: 'checkout__feedback', role: 'alert', 'aria-live': 'assertive' });
+  const cardInput = el('input', {
+    class: 'input',
+    id: 'mock-card-number',
+    type: 'text',
+    inputmode: 'numeric',
+    autocomplete: 'off',
+    maxlength: '23',
+    pattern: '[0-9 ]{16,23}',
+    required: true,
+    'aria-describedby': 'mock-card-help',
+  });
+  const payButton = el('button', {
+    class: 'btn btn--primary btn--lg btn--block',
+    type: 'submit',
+    text: 'Pay with mock card',
+  });
+  const form = el(
+    'form',
+    { class: 'checkout__form' },
+    el('div', { class: 'field' }, el('label', { for: 'mock-card-number', text: 'Mock card number' }), cardInput),
+    el(
+      'p',
+      { class: 'hint', id: 'mock-card-help' },
+      `Demo only. Success: ${MOCK_PAYMENT_CARDS.success.replace(/(\d{4})(?=\d)/g, '$1 ')}. Decline: ${MOCK_PAYMENT_CARDS.decline.replace(/(\d{4})(?=\d)/g, '$1 ')}.`,
+    ),
+    feedback,
+    payButton,
+  );
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    feedback.textContent = '';
+    cardInput.disabled = true;
+    payButton.disabled = true;
+    payButton.textContent = 'Processing mock payment…';
+    try {
+      const paid = await payBooking(booking.reference, { cardNumber: cardInput.value });
+      renderPaymentConfirmation(paid);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'CHECKOUT_EXPIRED') {
+        await expireCheckout(booking);
+        return;
+      }
+      feedback.textContent = error instanceof ApiError
+        ? error.message
+        : 'Something went wrong. Please try again.';
+      cardInput.value = '';
+      cardInput.disabled = false;
+      payButton.disabled = false;
+      payButton.textContent = 'Pay with mock card';
+      cardInput.focus();
+    }
+  });
+
+  mount(
+    root,
+    el(
+      'section',
+      { class: 'checkout', 'aria-labelledby': 'checkout-title' },
+      el('h1', { id: 'checkout-title', text: 'Checkout' }),
+      el('p', { class: 'checkout__event', text: booking.eventTitle }),
+      el('p', { class: 'checkout__timer', role: 'timer', 'aria-live': 'off', 'aria-label': 'Checkout time remaining' }, 'Time remaining: ', countdown),
+      el('h2', { text: 'Your tickets' }),
+      el('ul', { class: 'checkout__lines' }, checkoutLines(booking)),
+      el('p', { class: 'checkout__total' }, el('span', { text: 'Total' }), el('span', { text: formatTotal(booking.totalPriceKobo) })),
+      el('div', { class: 'checkout__payment' }, el('h2', { text: 'Mock card payment' }), el('p', { class: 'checkout__disclaimer', text: 'Demo only. No real payment is processed and card details are not saved.' }), form),
+    ),
+  );
+  root.setAttribute('aria-busy', 'false');
+  cardInput.focus();
+
+  let expirationStarted = false;
+  const updateCountdown = () => {
+    const milliseconds = booking.expiresAt - Date.now();
+    countdown.textContent = formatCountdown(milliseconds);
+    if (milliseconds <= 0 && !expirationStarted) {
+      expirationStarted = true;
+      void expireCheckout(booking);
+    }
+  };
+  updateCountdown();
+  if (!expirationStarted) checkoutTimer = setInterval(updateCountdown, 1000);
+}
 
 const icon = (path) => {
   const span = document.createElement('span');
@@ -94,7 +268,8 @@ function renderEvent(event) {
       book.disabled = true;
       book.textContent = 'Checking…';
       try {
-        await createBooking({ eventId: event.id, selection });
+        const booking = await createBooking({ eventId: event.id, selection });
+        renderCheckout(booking);
       } catch (error) {
         const message = error instanceof ApiError ? error.message : 'Something went wrong. Please try again.';
         mount(notice, el('div', { class: 'notice', text: message }));
@@ -118,7 +293,7 @@ function renderEvent(event) {
       ),
       book,
       notice,
-      el('p', { class: 'booking__fineprint', text: 'No payment is taken. Checkout is added in a later build.' }),
+      el('p', { class: 'booking__fineprint', text: 'Mock checkout only. No real payment is taken.' }),
     );
   }
   renderPanel();
