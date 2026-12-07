@@ -117,3 +117,21 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - `npm run benchmark`: passed; 2 warm-up and 6 measurement rounds completed on the same 30,000-booking dataset and lookup target. Observed medians were 1751.81 ms for `Array.find` and 0.06 ms for `Map.get`; timings are environment-specific.
 - Live startup smoke test: `node scripts/dev-server.js` on port 31879; `/health` returned HTTP 200 with `{"status":"ok"}` and `/pages/explore.html` returned HTTP 200. The temporary server was stopped.
 - `git diff --check`: passed.
+
+## Build 4: In-memory REST API
+
+### What was added
+
+- Added a Map-backed in-memory repository, JSON request parsing, centralized API error responses, event and booking route handlers, and application services that reuse the existing domain validation, inventory, search, and booking-state rules.
+- Implemented `POST /api/events`, `POST /api/events/:id/tiers`, `POST /api/events/:id/publish`, `GET /api/events`, `POST /api/events/:id/bookings`, `POST /api/bookings/:reference/pay`, and `DELETE /api/bookings/:reference`.
+- Added API integration coverage for successful workflows, validation, missing resources, invalid lifecycle transitions, insufficient inventory without mutation, and unexpected errors. Kept frontend files, dependencies, health handling, static serving, and publishing-without-tiers behavior unchanged.
+- Updated the architecture diagram to show the in-memory data layer and its future SQLite adapter boundary. Added PowerShell `curl.exe` examples for the implemented API contract, including separate pending and paid booking examples.
+- The first full test run caught a missing `DomainError` import in the event service; restored it before final verification.
+
+### Verification
+
+- `npm test`: 81 tests passed, 0 failed.
+- `npm run demo`: passed; sold-out booking rejection, cancellation, and FIFO waitlist output completed.
+- `npm run benchmark`: passed with 2 warm-up and 6 measurement rounds over 30,000 bookings and the same 2,000 lookup targets; observed medians were 2323.71 ms for `Array.find` and 0.07 ms for `Map.get`. These are environment-specific measurements, not guaranteed ratios.
+- Live server and documented `curl.exe` smoke test: `/health`, event/tier creation, publish, search, booking, mock payment, and pending-booking cancellation all returned the expected responses.
+- `git diff --check`: passed.

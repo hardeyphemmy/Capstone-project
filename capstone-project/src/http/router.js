@@ -1,10 +1,30 @@
 import { posix } from 'node:path';
+import { InMemoryRepository } from '../data/in-memory-repository.js';
+import { DomainError } from '../domain/errors.js';
 import { handleHealth } from '../routes/health.js';
-import { sendJson } from './responses.js';
+import { createBookingRoutes } from '../routes/bookings.js';
+import { createEventRoutes } from '../routes/events.js';
+import { BookingService } from '../services/booking-service.js';
+import { EventService } from '../services/event-service.js';
+import { sendJson, sendJsonError } from './responses.js';
 
 const ROUTES = new Map([
   ['/health', { GET: handleHealth, HEAD: handleHealth }],
 ]);
+
+const DOMAIN_ERROR_STATUS = Object.freeze({
+  VALIDATION: 400,
+  PAYLOAD_TOO_LARGE: 413,
+  UNSUPPORTED_MEDIA_TYPE: 415,
+  NOT_FOUND: 404,
+  BOOKING_NOT_FOUND: 404,
+  SOLD_OUT: 409,
+  INVALID_STATE: 409,
+  INVENTORY_MISMATCH: 409,
+  DUPLICATE_TIER: 409,
+  DUPLICATE_REFERENCE: 409,
+  DUPLICATE_EVENT: 409,
+});
 
 function requestPath(target) {
   const rawTarget = target ?? '/';
@@ -47,57 +67,65 @@ function requestPath(target) {
   };
 }
 
-export async function routeApiRequest(req, res) {
-  const path = requestPath(req.url);
-  if (!path.api && path.pathname !== '/health') return false;
+export function createApiRouter({ repository = new InMemoryRepository() } = {}) {
+  const bookingService = new BookingService(repository);
+  const eventRoutes = createEventRoutes({
+    eventService: new EventService(repository),
+    bookingService,
+  });
+  const bookingRoutes = createBookingRoutes({ bookingService });
 
-  const head = req.method === 'HEAD';
-  if (path.malformed) {
-    sendJson(
-      res,
-      400,
-      { error: { code: 'VALIDATION', message: 'Malformed request path.' } },
-      {},
-      { head },
-    );
+  return async function routeApiRequest(req, res) {
+    const path = requestPath(req.url);
+    if (!path.api && path.pathname !== '/health') return false;
+
+    const head = req.method === 'HEAD';
+    if (path.malformed) {
+      sendJsonError(res, 400, 'VALIDATION', 'Malformed request path.', {}, { head });
+      return true;
+    }
+
+    if (path.api && path.pathname !== '/api' && !path.pathname.startsWith('/api/')) {
+      sendJsonError(res, 404, 'NOT_FOUND', 'API route not found.', {}, { head });
+      return true;
+    }
+
+    const route = ROUTES.get(path.pathname);
+    if (route) {
+      const handler = Object.hasOwn(route, req.method) ? route[req.method] : undefined;
+      if (!handler) {
+        sendJsonError(
+          res,
+          405,
+          'METHOD_NOT_ALLOWED',
+          'Method not allowed.',
+          { Allow: Object.keys(route).join(', ') },
+          { head },
+        );
+        return true;
+      }
+
+      await handler(req, res);
+      return true;
+    }
+
+    if (!path.api) return false;
+
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (await eventRoutes(req, res, path.pathname, url.searchParams)) return true;
+      if (await bookingRoutes(req, res, path.pathname)) return true;
+    } catch (error) {
+      if (!(error instanceof DomainError)) throw error;
+      const status = DOMAIN_ERROR_STATUS[error.code];
+      if (status === undefined) throw error;
+      sendJsonError(res, status, error.code, error.message, {}, { head });
+      return true;
+    }
+
+    sendJsonError(res, 404, 'NOT_FOUND', 'API route not found.', {}, { head });
     return true;
-  }
-
-  if (path.api && path.pathname !== '/api' && !path.pathname.startsWith('/api/')) {
-    sendJson(
-      res,
-      404,
-      { error: { code: 'NOT_FOUND', message: 'API route not found.' } },
-      {},
-      { head },
-    );
-    return true;
-  }
-
-  const route = ROUTES.get(path.pathname);
-  if (!route) {
-    sendJson(
-      res,
-      404,
-      { error: { code: 'NOT_FOUND', message: 'API route not found.' } },
-      {},
-      { head },
-    );
-    return true;
-  }
-
-  const handler = Object.hasOwn(route, req.method) ? route[req.method] : undefined;
-  if (!handler) {
-    sendJson(
-      res,
-      405,
-      { error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.' } },
-      { Allow: Object.keys(route).join(', ') },
-      { head },
-    );
-    return true;
-  }
-
-  await handler(req, res);
-  return true;
+  };
 }
+
+export const routeApiRequest = createApiRouter();

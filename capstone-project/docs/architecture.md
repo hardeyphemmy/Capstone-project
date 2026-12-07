@@ -10,18 +10,19 @@ flowchart TD
     Router --> Routes[src/routes/<br/>request handlers]
     Routes --> Services[src/services/<br/>application workflows]
     Services --> Domain[src/domain/<br/>business rules]
-    Domain -. future repository boundary .-> Data[src/data/<br/>data access]
-    Data -. Build 4 in-memory; Build 5 SQLite .-> Store[(Persistent or in-memory store)]
+    Services --> Data[src/data/<br/>repository interfaces]
+    Data --> Store[(In-memory Maps)]
+    Data -. Build 5 adapter .-> SQLite[(SQLite)]
     App --> Static[Allow-listed static frontend files]
     Routes --> Responses[src/http/responses.js<br/>HTTP response helpers]
     App --> Responses
 ```
 
-The server startup file creates the Node HTTP server and reads the configured port. The application handles API dispatch before static serving and retains the static-file allowlist and filesystem protections. The router matches the request path and method; route handlers translate HTTP requests into service calls. Services coordinate application workflows, while domain modules own reusable business rules and state transitions.
+The server startup file creates the Node HTTP server and reads the configured port. The application handles API dispatch before static serving and retains the static-file allowlist and filesystem protections. The router matches the request path and method; route handlers translate HTTP requests into service calls. Services coordinate application workflows and repository access, while domain modules own reusable business rules and state transitions.
 
-The current `/health` flow is `scripts/dev-server.js` → `src/server/app.js` → `src/http/router.js` → `src/routes/health.js` → `src/services/health-service.js` → `src/http/responses.js`. Static requests are served directly by the application from the existing public allowlist.
+The current `/health` flow is `scripts/dev-server.js` → `src/server/app.js` → `src/http/router.js` → `src/routes/health.js` → `src/services/health-service.js` → `src/http/responses.js`. Event and booking API requests use the event/booking route handlers and services, domain rules, and `src/data/in-memory-repository.js`. Static requests are served directly by the application from the existing public allowlist.
 
-The `src/data/` layer is a planned boundary, not an implemented module yet. Build 4 introduces in-memory data access; Build 5 moves persistence to SQLite. No Build 4 API routes are added in Build 3.
+The in-memory repository stores event records in a `Map` and uses the existing booking-reference lookup for bookings. Services depend on repository methods rather than HTTP or storage details, leaving the data adapter replaceable by SQLite in Build 5. Authentication, authorization, refunds, and frontend API integration are not part of this build.
 
 ## Booking lifecycle
 

@@ -7,3 +7,7 @@ export function sendJson(res, status, body, headers = {}, { head = false } = {})
   });
   res.end(head ? undefined : payload);
 }
+
+export function sendJsonError(res, status, code, message, headers = {}, { head = false } = {}) {
+  sendJson(res, status, { error: { code, message } }, headers, { head });
+}
