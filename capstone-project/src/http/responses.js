@@ -1,8 +1,9 @@
-export function sendJson(res, status, body, headers = {}) {
+export function sendJson(res, status, body, headers = {}, { head = false } = {}) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(payload),
     ...headers,
   });
-  res.end(payload);
+  res.end(head ? undefined : payload);
 }
