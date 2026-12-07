@@ -1,11 +1,15 @@
 import { posix } from 'node:path';
 import { InMemoryRepository } from '../data/in-memory-repository.js';
 import { DomainError } from '../domain/errors.js';
+import { createAuthRoutes } from '../routes/auth.js';
 import { handleHealth } from '../routes/health.js';
 import { createBookingRoutes } from '../routes/bookings.js';
 import { createEventRoutes } from '../routes/events.js';
 import { BookingService } from '../services/booking-service.js';
 import { EventService } from '../services/event-service.js';
+import { LoginService } from '../services/login-service.js';
+import { SessionService } from '../services/session-service.js';
+import { SignupService } from '../services/signup-service.js';
 import { sendJson, sendJsonError } from './responses.js';
 
 const ROUTES = new Map([
@@ -24,6 +28,11 @@ const DOMAIN_ERROR_STATUS = Object.freeze({
   DUPLICATE_TIER: 409,
   DUPLICATE_REFERENCE: 409,
   DUPLICATE_EVENT: 409,
+  DUPLICATE_EMAIL: 409,
+  INVALID_CREDENTIALS: 401,
+  INVALID_SESSION: 401,
+  INVALID_CSRF_TOKEN: 403,
+  USER_NOT_FOUND: 404,
 });
 
 function requestPath(target) {
@@ -77,6 +86,11 @@ export function createApiRouter({
     bookingService,
   });
   const bookingRoutes = createBookingRoutes({ bookingService });
+  const authRoutes = createAuthRoutes({
+    signupService: new SignupService(repository),
+    loginService: new LoginService(repository),
+    sessionService: new SessionService(repository),
+  });
 
   return async function routeApiRequest(req, res) {
     const path = requestPath(req.url);
@@ -116,13 +130,17 @@ export function createApiRouter({
 
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
+      if (await authRoutes(req, res, path.pathname)) return true;
       if (await eventRoutes(req, res, path.pathname, url.searchParams)) return true;
       if (await bookingRoutes(req, res, path.pathname)) return true;
     } catch (error) {
       if (!(error instanceof DomainError)) throw error;
       const status = DOMAIN_ERROR_STATUS[error.code];
       if (status === undefined) throw error;
-      sendJsonError(res, status, error.code, error.message, {}, { head });
+      const headers = path.pathname.startsWith('/api/auth/')
+        ? { 'Cache-Control': 'no-store' }
+        : {};
+      sendJsonError(res, status, error.code, error.message, headers, { head });
       return true;
     }
 

@@ -7,9 +7,45 @@ Start the server with `npm start`. The examples below use `curl.exe` from Window
 - Successful responses use `{ "data": ... }`.
 - Errors use `{ "error": { "code": "...", "message": "..." } }`.
 - Event and tier creation return `201 Created`; search and state-changing actions return `200 OK`.
-- Validation errors return `400`; missing resources return `404`; sold-out, duplicate and invalid-state conflicts return `409`. Invalid JSON content types return `415`, oversized bodies return `413`, and unexpected errors return a generic `500`.
+- Validation errors return `400`; missing resources return `404`; sold-out, duplicate and invalid-state conflicts return `409`. Authentication failures return `401`; invalid CSRF tokens return `403`. Invalid JSON content types return `415`, oversized bodies return `413`, and unexpected errors return a generic `500`.
 - Monetary values use integer kobo. New events start as drafts; attendee search returns published events only.
-- The repository is in memory. All events and bookings are lost when the server process stops.
+- `npm start` uses SQLite at `data/event-ticketing.sqlite` unless `TICKETING_DB_PATH` is set. Events, bookings and sessions persist across server restarts.
+
+## Sign up
+
+Public signup accepts `attendee` and `organizer` roles. Organizers must provide an `organization`; public signup cannot create staff accounts. The server generates the user ID and ignores client-supplied ownership fields.
+
+```powershell
+curl.exe --% -i -c auth-cookies.txt -X POST "http://localhost:3000/api/auth/signup" -H "Content-Type: application/json" -d "{\"role\":\"attendee\",\"fullName\":\"Ada Obi\",\"email\":\"ada@example.com\",\"password\":\"Correct Horse 7!\"}"
+```
+
+The `201 Created` response contains `{ "data": { "user": ..., "csrfToken": "..." } }`. The session ID is set in an `HttpOnly; SameSite=Lax` cookie and is not included in the response body. The CSRF token is returned in the response body for use in the `X-CSRF-Token` header; only its hash is stored server-side. The session cookie is marked `Secure` when the request uses HTTPS.
+
+## Log in
+
+```powershell
+curl.exe --% -i -c auth-cookies.txt -X POST "http://localhost:3000/api/auth/login" -H "Content-Type: application/json" -d "{\"email\":\"ada@example.com\",\"password\":\"Correct Horse 7!\"}"
+```
+
+Successful login returns the public user and CSRF token, and replaces the session cookie. Unknown email, incorrect password and malformed stored password hashes share the `401 INVALID_CREDENTIALS` response.
+
+## Get the current user
+
+```powershell
+curl.exe --% -i -b auth-cookies.txt "http://localhost:3000/api/auth/me"
+```
+
+An active session returns `{ "data": { "user": ..., "session": { "createdAt": "...", "expiresAt": "..." } } }`. Missing, invalid, expired or revoked sessions return `401 INVALID_SESSION`. Public event browsing and `/health` remain accessible without authentication.
+
+## Log out
+
+Copy the `csrfToken` returned by signup or login into the request header:
+
+```powershell
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/auth/logout" -H "X-CSRF-Token: <CSRF_TOKEN>"
+```
+
+Logout requires a valid session and CSRF token. Success revokes the session and expires the session cookie. A missing or incorrect CSRF token returns `403 INVALID_CSRF_TOKEN`. Authentication responses use `Cache-Control: no-store`.
 
 ## Create an event
 

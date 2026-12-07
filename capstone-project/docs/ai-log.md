@@ -274,3 +274,16 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused session service and repository tests: 11 passed, 0 failed.
 - `npm test`: 140 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7: HTTP authentication endpoints
+
+- Added signup, login, logout and current-user endpoints using the existing signup, login and session services. The opaque database session ID is issued only in an `HttpOnly; SameSite=Lax` cookie, marked `Secure` for HTTPS requests; it is never returned in JSON.
+- Signup and login return the CSRF token in JSON for the `X-CSRF-Token` header. The raw token is not stored in a cookie or on the server; only its hash is persisted. Logout validates CSRF before revoking the session and clearing the session cookie.
+- Authentication errors use the established JSON error envelope and status codes. Authentication responses are non-cacheable. Public event browsing and health checks remain available without authentication; event and booking ownership enforcement was not added.
+- Updated API examples for authentication endpoints and cookie/CSRF behavior. Added HTTP integration tests for signup/login, missing and invalid sessions, CSRF-protected logout, cookie clearing and HTTPS cookie attributes.
+
+### Verification
+
+- Focused HTTP/API regression tests: 31 passed, 0 failed.
+- `npm test`: 144 tests passed, 0 failed.
+- `git diff --check`: passed.
