@@ -9,6 +9,6 @@
   },
   "scripts": {
     "start": "node scripts/dev-server.js",
-    "test": "node --test tests/logic.test.js"
+    "test": "node --test"
   }
 }
