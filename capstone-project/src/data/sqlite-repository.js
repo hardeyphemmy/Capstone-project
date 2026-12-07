@@ -211,14 +211,10 @@ export class SQLiteRepository {
           AND name NOT LIKE 'sqlite_%'
         ORDER BY type, name
       `).all();
-      const existingTables = existingSchemaObjects
-        .filter(({ type }) => type === 'table')
-        .map(({ name }) => name);
-
       if (existingSchemaObjects.length === 0) {
         this.#createBuild5Schema();
       } else {
-        this.#validateBuild5Schema(existingTables);
+        this.#validateBuild5Schema(existingSchemaObjects);
       }
       this.#migrateToVersionOne();
       this.#database.exec('COMMIT;');
@@ -282,7 +278,19 @@ export class SQLiteRepository {
     }
   }
 
-  #validateBuild5Schema(existingTables) {
+  #validateBuild5Schema(existingSchemaObjects) {
+    const unexpectedObjects = existingSchemaObjects
+      .filter(({ type }) => type !== 'table');
+    if (unexpectedObjects.length > 0) {
+      const descriptions = unexpectedObjects
+        .map(({ type, name }) => `${type} ${name}`)
+        .join(', ');
+      throw new Error(
+        `Incompatible version 0 SQLite schema: unexpected schema objects: ${descriptions}.`,
+      );
+    }
+
+    const existingTables = existingSchemaObjects.map(({ name }) => name);
     if (JSON.stringify(existingTables) !== JSON.stringify(BUILD_5_TABLE_NAMES)) {
       throw new Error(
         `Incompatible version 0 SQLite schema: expected Build 5 tables `

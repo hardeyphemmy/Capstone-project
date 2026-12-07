@@ -237,11 +237,13 @@ test('incompatible version 0 schemas are rejected without modification', async (
         'data_json TEXT NOT NULL, unexpected TEXT',
       ),
       /unexpected columns or primary key in events/,
+      undefined,
     ],
     [
       'missing primary key',
       BUILD_5_SCHEMA.replace('id TEXT PRIMARY KEY NOT NULL', 'id TEXT NOT NULL'),
       /unexpected columns or primary key in events/,
+      undefined,
     ],
     [
       'missing foreign key',
@@ -251,6 +253,7 @@ test('incompatible version 0 schemas are rejected without modification', async (
         'PRIMARY KEY (event_id, tier_id)',
       ),
       /unexpected foreign keys in ticket_tiers/,
+      undefined,
     ],
     [
       'missing CHECK constraint',
@@ -259,19 +262,44 @@ test('incompatible version 0 schemas are rejected without modification', async (
         'capacity INTEGER NOT NULL',
       ),
       /required CHECK constraint is missing from ticket_tiers/,
+      undefined,
     ],
     [
       'missing unique booking ID',
       BUILD_5_SCHEMA.replace('id TEXT NOT NULL UNIQUE', 'id TEXT NOT NULL'),
       /bookings.id must be unique/,
+      undefined,
+    ],
+    [
+      'unexpected view',
+      BUILD_5_SCHEMA,
+      /unexpected schema objects: view unexpected_view/,
+      'CREATE VIEW unexpected_view AS SELECT id FROM events;',
+    ],
+    [
+      'unexpected trigger',
+      BUILD_5_SCHEMA,
+      /unexpected schema objects: trigger unexpected_trigger/,
+      `CREATE TRIGGER unexpected_trigger
+       AFTER INSERT ON events
+       BEGIN
+         SELECT 1;
+       END;`,
+    ],
+    [
+      'unexpected explicit index',
+      BUILD_5_SCHEMA,
+      /unexpected schema objects: index unexpected_events_index/,
+      'CREATE INDEX unexpected_events_index ON events(data_json);',
     ],
   ];
 
-  for (const [description, schema, errorPattern] of incompatibleSchemas) {
+  for (const [description, schema, errorPattern, additionalSql] of incompatibleSchemas) {
     await t.test(description, async (subtest) => {
       const dbPath = await createDatabasePath(subtest);
       createBuild5Database(dbPath, schema);
       const database = new DatabaseSync(dbPath);
+      if (additionalSql) database.exec(additionalSql);
       const originalSchema = database.prepare(`
         SELECT type, name, sql
         FROM sqlite_master
@@ -414,7 +442,6 @@ test('failed Build 5 migration rolls back its preceding DDL', async (t) => {
   const dbPath = await createDatabasePath(t);
   createBuild5Database(dbPath);
   const database = new DatabaseSync(dbPath);
-  database.exec('CREATE INDEX events_owner_id_idx ON events(id);');
   const originalSchema = database.prepare(`
     SELECT type, name, sql
     FROM sqlite_master
@@ -423,10 +450,21 @@ test('failed Build 5 migration rolls back its preceding DDL', async (t) => {
   `).all();
   database.close();
 
-  assert.throws(
-    () => new SQLiteRepository({ dbPath }),
-    /index events_owner_id_idx already exists/i,
-  );
+  const originalExec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (typeof sql === 'string' && sql.includes('CREATE TABLE users')) {
+      return originalExec.call(this, `${sql}\nSELECT * FROM injected_missing_table;`);
+    }
+    return originalExec.call(this, sql);
+  };
+  try {
+    assert.throws(
+      () => new SQLiteRepository({ dbPath }),
+      /no such table: injected_missing_table/i,
+    );
+  } finally {
+    DatabaseSync.prototype.exec = originalExec;
+  }
 
   const verificationDatabase = new DatabaseSync(dbPath);
   try {

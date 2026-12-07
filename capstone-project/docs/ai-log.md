@@ -202,3 +202,14 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused SQLite migration tests: 13 passed, 0 failed.
 - `npm test`: 109 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7 version 0 schema-object validation
+
+- Extended legacy schema validation to reject non-internal views, triggers and explicit indexes, while continuing to ignore SQLite internal `sqlite_%` indexes.
+- Added unchanged-database regression tests for each rejected object type. Existing valid Build 5 migration and version 1 reopen tests still pass.
+
+### Verification
+
+- Focused SQLite migration tests: 16 passed, 0 failed.
+- `npm test`: 112 tests passed, 0 failed.
+- `git diff --check`: passed.
