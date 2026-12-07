@@ -33,13 +33,67 @@ Each Build is one sprint. The "Build" column says which build finishes the story
 
 **Stretch:** organizer sales dashboard, per-seat tickets, promo codes, waitlist notifications, partial refunds, organizer cancels the whole event.
 
-## Acceptance criteria for the stories that matter most
+## Build 2 acceptance criteria
+
+### S02: Create an event
+
+- **Given** a title, city, venue and valid ISO date
+  **When** an organizer creates an event
+  **Then** the event stores those values and starts with publication status `draft`.
+- **Given** a missing required value or an impossible calendar date
+  **When** an organizer creates an event
+  **Then** the domain rejects it with `VALIDATION`.
+
+### S03: Add ticket tiers
+
+- **Given** a valid event
+  **When** an organizer adds a ticket tier with a name, non-negative integer `priceKobo` and positive integer capacity
+  **Then** the tier is attached to that event with zero tickets sold.
+- **Given** invalid tier values or a duplicate tier ID on the event
+  **When** an organizer adds the tier
+  **Then** the domain rejects it with `VALIDATION` or `DUPLICATE_TIER`, without changing the event's tiers.
+
+### S04: Publish and unpublish an event
+
+- **Given** a new draft or unpublished event
+  **When** an organizer publishes it
+  **Then** its publication status becomes `published` and attendee search can return it.
+- **Given** a published event
+  **When** an organizer unpublishes it
+  **Then** its status becomes `unpublished` and attendee search no longer returns it.
+- **Given** an already published event or an event that is not published
+  **When** an invalid repeated publish or unpublish is attempted
+  **Then** the domain rejects the transition with `INVALID_STATE` and leaves the event unchanged.
+
+### S05: Search, filter and sort published events
+
+- **Given** published events
+  **When** an attendee searches text
+  **Then** matching is case-insensitive across available title, summary, category, city, venue and organizer-name fields, and every search term must match.
+- **Given** city, start-date, end-date, minimum-price or maximum-price criteria
+  **When** an attendee searches
+  **Then** city matches without case sensitivity, the start date is inclusive, the end date is exclusive, and price bounds are inclusive integer kobo; an event matches a price range when at least one available tier is in range.
+- **Given** matching published events
+  **When** an attendee sorts by date, price or availability
+  **Then** results are earliest first, cheapest available tier first or most remaining tickets first, respectively; equal values retain input order.
+- **Given** any search, filter or sort request
+  **When** results are returned
+  **Then** the original event array and its event/tier objects are unchanged, and events without an explicit `published` status are not returned by attendee search.
+
+### S16: Automated tests (Build 2 portion)
+
+- **Given** the repository test suite
+  **When** a developer runs `npm test`
+  **Then** Node's built-in test runner executes the automated tests and exits successfully when they pass.
+- **Later work:** Build 9 adds CI that runs the tests automatically on every push.
+
+## Acceptance criteria for later-build stories
 
 ### S06: Book tickets
 
 - **Given** a published event with 3 seats left in General
   **When** an attendee books 2
-  **Then** a pending booking is created for 2 seats, priced in whole cents, and 1 seat is left.
+  **Then** a pending booking is created for 2 seats, priced in integer kobo, and 1 seat is left.
 - **Given** 1 seat left
   **When** an attendee books 2
   **Then** the booking is rejected with `SOLD_OUT` and nothing changes.

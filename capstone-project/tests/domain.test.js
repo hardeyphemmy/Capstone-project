@@ -26,9 +26,6 @@ test('event and ticket tier factories validate required fields and sensible valu
   assert.throws(() => createEvent({ title: '', city: 'Lagos', venue: 'Hall', date: '2027-01-15' }), {
     code: 'VALIDATION',
   });
-  assert.throws(() => createEvent({ title: 'Meetup', city: 'Lagos', venue: 'Hall', date: 'not-a-date' }), {
-    code: 'VALIDATION',
-  });
   assert.throws(() => createTicketTier({ name: 'General', priceKobo: 12.5, capacity: 4 }), {
     code: 'VALIDATION',
   });
@@ -45,6 +42,36 @@ test('event and ticket tier factories validate required fields and sensible valu
   const tier = createTicketTier({ name: 'Free', priceKobo: 0, capacity: 1 });
   assert.notEqual(event.id, tier.id);
   assert.equal(tier.sold, 0);
+});
+
+test('event dates accept valid calendar dates, timestamps and leap days', () => {
+  const validDates = [
+    '2027-01-15',
+    '2027-01-15T18:00:00.000Z',
+    '2024-02-29',
+  ];
+
+  for (const date of validDates) {
+    assert.equal(createEvent({ title: 'Meetup', city: 'Lagos', venue: 'Hall', date }).date, date);
+  }
+});
+
+test('event dates reject impossible calendar days and non-leap-year February 29', () => {
+  for (const date of ['2027-02-31', '2027-04-31', '2023-02-29']) {
+    assert.throws(
+      () => createEvent({ title: 'Meetup', city: 'Lagos', venue: 'Hall', date }),
+      { code: 'VALIDATION' },
+    );
+  }
+});
+
+test('event dates reject invalid formats', () => {
+  for (const date of ['2027/01/15', '15-01-2027', 'not-a-date']) {
+    assert.throws(
+      () => createEvent({ title: 'Meetup', city: 'Lagos', venue: 'Hall', date }),
+      { code: 'VALIDATION' },
+    );
+  }
 });
 
 test('valid booking is pending, priced in integer kobo, and reserves inventory', () => {
@@ -110,6 +137,79 @@ test('cancellation releases inventory once and rejects a repeated cancellation',
   assert.equal(tier.sold, 0);
   assertDomainCode(() => cancelBooking(booking, tier), 'INVALID_STATE');
   assert.equal(tier.sold, 0);
+});
+
+test('a copied booking cannot release canonical booking inventory', () => {
+  const { event, tier, lookup } = setup({ capacity: 2 });
+  const booking = createBooking({ event, tier, quantity: 1, referenceLookup: lookup });
+  createBooking({ event, tier, quantity: 1, referenceLookup: lookup });
+  const copiedBooking = { ...booking };
+  const soldBefore = tier.sold;
+
+  assertDomainCode(() => cancelBooking(copiedBooking, tier, lookup), 'BOOKING_NOT_FOUND');
+  assert.equal(tier.sold, soldBefore);
+  assert.equal(booking.status, 'pending');
+  assert.equal(copiedBooking.status, 'pending');
+  assert.equal(lookup.get(booking.reference), booking);
+});
+
+test('a forged booking cannot release inventory', () => {
+  const { event, tier, lookup } = setup({ capacity: 2 });
+  const booking = createBooking({ event, tier, quantity: 1, referenceLookup: lookup });
+  const forgedBooking = {
+    ...booking,
+    id: 'forged-booking',
+    status: 'pending',
+  };
+  const soldBefore = tier.sold;
+
+  assertDomainCode(() => cancelBooking(forgedBooking, tier, lookup), 'BOOKING_NOT_FOUND');
+  assert.equal(tier.sold, soldBefore);
+  assert.equal(booking.status, 'pending');
+  assert.equal(lookup.get(booking.reference), booking);
+});
+
+test('a booking cannot release inventory through a mismatched tier', () => {
+  const { event, tier, lookup } = setup({ capacity: 2 });
+  const booking = createBooking({ event, tier, quantity: 1, referenceLookup: lookup });
+  const otherEvent = createEvent({
+    title: 'Other event',
+    city: 'Abuja',
+    venue: 'Other hall',
+    date: '2027-01-16',
+  });
+  const otherTier = createTicketTier({ name: 'General', priceKobo: 2000, capacity: 2 });
+  addTicketTier(otherEvent, otherTier);
+  const originalSold = tier.sold;
+
+  assertDomainCode(() => cancelBooking(booking, otherTier, lookup), 'VALIDATION');
+  assert.equal(tier.sold, originalSold);
+  assert.equal(otherTier.sold, 0);
+  assert.equal(booking.status, 'pending');
+});
+
+test('failed cancellation leaves booking and inventory state unchanged', () => {
+  const { event, tier, lookup } = setup({ capacity: 2 });
+  const booking = createBooking({ event, tier, quantity: 1, referenceLookup: lookup });
+  const originalBooking = { ...booking };
+  const originalSold = tier.sold;
+  const forgedBooking = { ...booking, id: 'not-canonical' };
+
+  assertDomainCode(() => cancelBooking(forgedBooking, tier, lookup), 'BOOKING_NOT_FOUND');
+  assert.deepEqual(booking, originalBooking);
+  assert.equal(tier.sold, originalSold);
+  assert.equal(lookup.get(booking.reference), booking);
+});
+
+test('cancellation refuses an unmodifiable booking before releasing inventory', () => {
+  const { event, tier, lookup } = setup({ capacity: 2 });
+  const booking = createBooking({ event, tier, quantity: 1, referenceLookup: lookup });
+  const originalSold = tier.sold;
+  Object.freeze(booking);
+
+  assertDomainCode(() => cancelBooking(booking, tier), 'INVALID_STATE');
+  assert.equal(booking.status, 'pending');
+  assert.equal(tier.sold, originalSold);
 });
 
 test('waitlist queue serves entries in FIFO order and tracks size', () => {

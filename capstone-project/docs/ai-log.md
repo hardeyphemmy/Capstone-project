@@ -57,3 +57,31 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 ### Verification
 
 - `npm test`, `npm run demo` and `npm run benchmark` were run after implementation.
+
+## Build 1 review corrections
+
+- Made cancellation verify canonical booking identity through its registered reference lookup, preserving the existing two-argument call for bookings created by the domain factory.
+- Tightened event date validation to reject impossible calendar days and added date, cancellation-safety and benchmark-quality tests/coverage.
+- Updated the lookup benchmark with warm-up rounds, alternating order and median timings.
+
+### Verification
+
+- `npm test`: 48 tests passed.
+- `npm run demo`: sold out the tier, refused an extra booking, cancelled one booking and named the FIFO head.
+- `npm run benchmark`: completed 2 warm-up and 6 measurement rounds on the same target; observed medians were 1460.16 ms for `Array.find` and 0.05 ms for `Map.get`. These are environment-specific measurements, not guaranteed ratios.
+
+## Build 2: Event search, sorting and publication
+
+### What was added
+
+- Added pure backend event filtering and attendee search for case-insensitive all-term text, city, half-open date ranges and inclusive integer-kobo price ranges. Price matching considers available ticket tiers only.
+- Added a stable, hand-written merge sort for date, cheapest available price and total remaining availability. It returns new arrays without changing event or tier objects and retains the existing frontend's price-sort key aliases.
+- New events start as drafts. Added guarded publish/unpublish transitions; attendee search returns only events explicitly marked published.
+- Added focused Build 2 search, price, date-boundary, sorting, immutability, publication and tier tests. Added acceptance criteria for Build 2 stories and marked push-triggered CI as Build 9 work.
+
+### Verification
+
+- `npm test`: 62 tests passed.
+- `npm run demo`: passed; the Build 1 sell-out, cancellation and FIFO waitlist scenario printed successfully.
+- `npm run benchmark`: passed; 2 warm-up and 6 measurement rounds completed on the same 30,000-booking dataset and lookup target.
+- `git diff --check`: passed.

@@ -4,6 +4,7 @@ import { availableTickets, releaseTickets, reserveTickets } from './inventory.js
 import { assertTicketTier } from './ticket-tier.js';
 
 export const MAX_TICKETS_PER_BOOKING = 10;
+const bookingLookups = new WeakMap();
 
 function assertQuantity(quantity) {
   if (
@@ -40,6 +41,7 @@ export function createBooking({
     !referenceLookup
     || typeof referenceLookup.has !== 'function'
     || typeof referenceLookup.add !== 'function'
+    || typeof referenceLookup.get !== 'function'
   ) {
     throw new DomainError('VALIDATION', 'A booking reference lookup is required.');
   }
@@ -82,12 +84,29 @@ export function createBooking({
     releaseTickets(tier, quantity);
     throw error;
   }
+  bookingLookups.set(booking, referenceLookup);
   return booking;
 }
 
-export function cancelBooking(booking, tier) {
-  if (!booking || booking.status !== 'pending') {
+export function cancelBooking(booking, tier, referenceLookup) {
+  const registeredLookup = referenceLookup === undefined
+    ? booking && typeof booking === 'object' ? bookingLookups.get(booking) : undefined
+    : referenceLookup;
+
+  if (
+    !booking
+    || !registeredLookup
+    || typeof registeredLookup.get !== 'function'
+    || registeredLookup.get(booking.reference) !== booking
+  ) {
+    throw new DomainError('BOOKING_NOT_FOUND', 'Only a registered canonical booking can be cancelled.');
+  }
+  if (booking.status !== 'pending') {
     throw new DomainError('INVALID_STATE', 'Only a pending booking can be cancelled.');
+  }
+  const statusDescriptor = Object.getOwnPropertyDescriptor(booking, 'status');
+  if (!statusDescriptor || !Object.hasOwn(statusDescriptor, 'value') || !statusDescriptor.writable) {
+    throw new DomainError('INVALID_STATE', 'Booking status cannot be updated.');
   }
   if (!tier || booking.tierId !== tier.id) {
     throw new DomainError('VALIDATION', 'The booking must be cancelled against its ticket tier.');
