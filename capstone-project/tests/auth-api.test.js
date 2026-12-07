@@ -141,6 +141,28 @@ test('logout requires CSRF verification, revokes the session and clears cookies'
     const cookies = responseCookies(signup);
     const requestHeaders = { Cookie: cookieRequestHeader(cookies) };
 
+    const missingCsrfLogout = await postJson(
+      baseUrl,
+      '/api/auth/logout',
+      {},
+      requestHeaders,
+    );
+    assert.equal(missingCsrfLogout.status, 403);
+    assert.deepEqual(await missingCsrfLogout.json(), {
+      error: { code: 'INVALID_CSRF_TOKEN', message: 'CSRF token is invalid.' },
+    });
+
+    const malformedCsrfLogout = await postJson(
+      baseUrl,
+      '/api/auth/logout',
+      {},
+      { ...requestHeaders, 'X-CSRF-Token': 'malformed' },
+    );
+    assert.equal(malformedCsrfLogout.status, 403);
+    assert.deepEqual(await malformedCsrfLogout.json(), {
+      error: { code: 'INVALID_CSRF_TOKEN', message: 'CSRF token is invalid.' },
+    });
+
     const rejectedLogout = await postJson(
       baseUrl,
       '/api/auth/logout',

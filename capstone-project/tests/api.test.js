@@ -40,8 +40,8 @@ async function withApiServer(
   try {
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
     apiSessions.set(baseUrl, {
-      organizer: sessionService.createSession(organizer.id).sessionId,
-      attendee: sessionService.createSession(attendee.id).sessionId,
+      organizer: sessionService.createSession(organizer.id),
+      attendee: sessionService.createSession(attendee.id),
     });
     return await run(baseUrl, repository);
   } finally {
@@ -61,9 +61,17 @@ function roleForPath(path) {
 
 function apiFetch(baseUrl, path, options = {}) {
   const headers = { ...options.headers };
+  const session = apiSessions.get(baseUrl)?.[roleForPath(path)];
   if (!Object.keys(headers).some((name) => name.toLowerCase() === 'cookie')) {
-    const sessionId = apiSessions.get(baseUrl)?.[roleForPath(path)];
-    if (sessionId) headers.Cookie = `event_ticketing_session=${sessionId}`;
+    if (session) headers.Cookie = `event_ticketing_session=${session.sessionId}`;
+  }
+  const method = (options.method ?? 'GET').toUpperCase();
+  if (
+    session
+    && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+    && !Object.keys(headers).some((name) => name.toLowerCase() === 'x-csrf-token')
+  ) {
+    headers['X-CSRF-Token'] = session.csrfToken;
   }
   return fetch(`${baseUrl}${path}`, { ...options, headers });
 }

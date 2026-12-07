@@ -300,3 +300,15 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused ownership, API and SQLite regression tests: 42 passed, 0 failed.
 - `npm test`: 150 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7: CSRF enforcement for authenticated mutations
+
+- Added a shared request-header CSRF verifier and applied it after session validation, before parsing request bodies or invoking services, for event creation, tier creation, publishing, booking creation, payment, cancellation and logout.
+- Public GET/HEAD routes remain available without CSRF tokens. Added regression coverage for missing, malformed and incorrect tokens, verifying rejected requests do not change events, tiers, bookings, payment state or inventory. Valid-token flows remain covered.
+- Updated API examples to include `X-CSRF-Token` for authenticated state-changing requests.
+
+### Verification
+
+- Focused CSRF and authenticated API tests: 26 passed, 0 failed.
+- `npm test`: 151 tests passed, 0 failed.
+- `git diff --check`: passed.

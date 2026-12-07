@@ -21,6 +21,8 @@ curl.exe --% -i -c auth-cookies.txt -X POST "http://localhost:3000/api/auth/sign
 
 The `201 Created` response contains `{ "data": { "user": ..., "csrfToken": "..." } }`. The session ID is set in an `HttpOnly; SameSite=Lax` cookie and is not included in the response body. The CSRF token is returned in the response body for use in the `X-CSRF-Token` header; only its hash is stored server-side. The session cookie is marked `Secure` when the request uses HTTPS.
 
+All authenticated state-changing requests require the current session's CSRF token in `X-CSRF-Token`. Public `GET` and `HEAD` requests do not require a CSRF token.
+
 ## Log in
 
 ```powershell
@@ -56,7 +58,7 @@ curl.exe --% -i -c organizer-cookies.txt -X POST "http://localhost:3000/api/auth
 ```
 
 ```powershell
-curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events" -H "Content-Type: application/json" -d "{\"title\":\"Community Tech Night\",\"city\":\"Lagos\",\"venue\":\"Civic Hall\",\"date\":\"2027-03-15T18:00:00.000Z\"}"
+curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events" -H "Content-Type: application/json" -H "X-CSRF-Token: <ORGANIZER_CSRF_TOKEN>" -d "{\"title\":\"Community Tech Night\",\"city\":\"Lagos\",\"venue\":\"Civic Hall\",\"date\":\"2027-03-15T18:00:00.000Z\"}"
 ```
 
 The `data` object contains the new event, including its generated `id`, empty `tiers`, `publicationStatus: "draft"`, and session-derived owner. Any `ownerId` in the request body is ignored.
@@ -64,7 +66,7 @@ The `data` object contains the new event, including its generated `id`, empty `t
 ## Add a ticket tier
 
 ```powershell
-curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/tiers" -H "Content-Type: application/json" -d "{\"name\":\"General\",\"priceKobo\":125000,\"capacity\":100}"
+curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/tiers" -H "Content-Type: application/json" -H "X-CSRF-Token: <ORGANIZER_CSRF_TOKEN>" -d "{\"name\":\"General\",\"priceKobo\":125000,\"capacity\":100}"
 ```
 
 The response contains the tier's generated `id`, `priceKobo`, `capacity`, and initial `sold: 0`.
@@ -74,7 +76,7 @@ The response contains the tier's generated `id`, `priceKobo`, `capacity`, and in
 Publishing does not require the event to have ticket tiers.
 
 ```powershell
-curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/publish"
+curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/publish" -H "X-CSRF-Token: <ORGANIZER_CSRF_TOKEN>"
 ```
 
 Only the event's owning organizer can add tiers or publish it. Legacy published events remain visible in search, but cannot be managed.
@@ -94,7 +96,7 @@ The response is `{ "data": [ ...published events... ] }`.
 Bookings require an authenticated attendee, a published event and an available tier. Quantities must be whole numbers from 1 through 10. The attendee ID is taken from the session; request-body ownership fields are ignored.
 
 ```powershell
-curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":2}"
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -H "X-CSRF-Token: <ATTENDEE_CSRF_TOKEN>" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":2}"
 ```
 
 The response is `201 Created` with a pending booking, generated `reference`, and integer-kobo totals.
@@ -113,7 +115,7 @@ curl.exe --% -i -b auth-cookies.txt "http://localhost:3000/api/bookings/<BOOKING
 This action has no payment credentials or external payment processing. It transitions a pending booking to paid.
 
 ```powershell
-curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/pay"
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/pay" -H "X-CSRF-Token: <ATTENDEE_CSRF_TOKEN>"
 ```
 
 The response contains the booking with `status: "paid"`.
@@ -123,8 +125,8 @@ The response contains the booking with `status: "paid"`.
 Only pending bookings can be cancelled in this build. Cancellation releases the booking's inventory. Paid-booking cancellation and refunds are later-build work. Use a second booking here; the booking paid in the previous example is no longer pending.
 
 ```powershell
-curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":1}"
-curl.exe --% -i -b auth-cookies.txt -X DELETE "http://localhost:3000/api/bookings/<PENDING_BOOKING_REFERENCE>"
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -H "X-CSRF-Token: <ATTENDEE_CSRF_TOKEN>" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":1}"
+curl.exe --% -i -b auth-cookies.txt -X DELETE "http://localhost:3000/api/bookings/<PENDING_BOOKING_REFERENCE>" -H "X-CSRF-Token: <ATTENDEE_CSRF_TOKEN>"
 ```
 
 The response contains the booking with `status: "cancelled"`. A repeated cancellation or payment attempt after cancellation returns `409` with `INVALID_STATE`.
@@ -134,7 +136,7 @@ The response contains the booking with `status: "cancelled"`. A repeated cancell
 Invalid input:
 
 ```powershell
-curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events" -H "Content-Type: application/json" -d "{\"title\":\"\",\"city\":\"Lagos\",\"venue\":\"Civic Hall\",\"date\":\"2027-03-15\"}"
+curl.exe --% -i -b organizer-cookies.txt -X POST "http://localhost:3000/api/events" -H "Content-Type: application/json" -H "X-CSRF-Token: <ORGANIZER_CSRF_TOKEN>" -d "{\"title\":\"\",\"city\":\"Lagos\",\"venue\":\"Civic Hall\",\"date\":\"2027-03-15\"}"
 ```
 
 Insufficient inventory returns `409` with code `SOLD_OUT`. Unknown event, tier, or booking identifiers return `404`; unsupported methods on recognized routes return `405` with an `Allow` header. All API errors use the same JSON error envelope.

@@ -3,6 +3,7 @@ import {
   clearedSessionCookieHeaders,
   requireAuthenticatedSession,
   sessionCookieHeaders,
+  verifyRequestCsrfToken,
 } from '../http/authentication.js';
 import { sendJson, sendJsonError } from '../http/responses.js';
 
@@ -70,10 +71,7 @@ export function createAuthRoutes({ signupService, loginService, sessionService }
         return true;
       }
       const authentication = requireAuthenticatedSession(req, sessionService);
-      sessionService.verifyCsrfToken(
-        authentication.sessionId,
-        req.headers['x-csrf-token'],
-      );
+      verifyRequestCsrfToken(req, sessionService, authentication.sessionId);
       sessionService.revokeSession(authentication.sessionId);
       sendJson(
         res,

@@ -24,12 +24,15 @@ function createTestAttendee(repository, email = 'attendee@example.com') {
   });
 }
 
-function postJson(baseUrl, path, body, sessionCookie) {
+function postJson(baseUrl, path, body, identity) {
   return fetch(`${baseUrl}${path}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(sessionCookie ? { Cookie: sessionCookie } : {}),
+      ...(identity ? {
+        Cookie: identity.cookie,
+        'X-CSRF-Token': identity.csrfToken,
+      } : {}),
     },
     body: JSON.stringify(body),
   });
@@ -90,9 +93,11 @@ async function withApiServer(repository, run) {
     ?? createTestAttendee(repository, 'persistence-attendee@example.com');
   const sessionService = new SessionService(repository);
   const auth = {
-    organizer: `event_ticketing_session=${sessionService.createSession(organizer.id).sessionId}`,
-    attendee: `event_ticketing_session=${sessionService.createSession(attendee.id).sessionId}`,
+    organizer: sessionService.createSession(organizer.id),
+    attendee: sessionService.createSession(attendee.id),
   };
+  auth.organizer.cookie = `event_ticketing_session=${auth.organizer.sessionId}`;
+  auth.attendee.cookie = `event_ticketing_session=${auth.attendee.sessionId}`;
   const server = createServer(createApp({
     apiRouter: createApiRouter({ repository }),
   }));

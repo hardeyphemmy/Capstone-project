@@ -1,5 +1,8 @@
 import { readJsonBody } from '../http/request.js';
-import { requireAuthenticatedSession } from '../http/authentication.js';
+import {
+  requireAuthenticatedSession,
+  verifyRequestCsrfToken,
+} from '../http/authentication.js';
 import { sendJson, sendJsonError } from '../http/responses.js';
 import { DomainError } from '../domain/errors.js';
 
@@ -55,8 +58,9 @@ export function createEventRoutes({ eventService, bookingService, sessionService
         return true;
       }
       if (req.method === 'POST') {
-        const user = requireAuthenticatedSession(req, sessionService).user;
-        const event = await eventService.create(await readJsonBody(req), user);
+        const authentication = requireAuthenticatedSession(req, sessionService);
+        verifyRequestCsrfToken(req, sessionService, authentication.sessionId);
+        const event = await eventService.create(await readJsonBody(req), authentication.user);
         sendJson(res, 201, { data: event });
         return true;
       }
@@ -69,8 +73,13 @@ export function createEventRoutes({ eventService, bookingService, sessionService
         sendMethodNotAllowed(res, EVENT_TIER_METHODS, head);
         return true;
       }
-      const user = requireAuthenticatedSession(req, sessionService).user;
-      const tier = await eventService.addTier(segments[2], await readJsonBody(req), user);
+      const authentication = requireAuthenticatedSession(req, sessionService);
+      verifyRequestCsrfToken(req, sessionService, authentication.sessionId);
+      const tier = await eventService.addTier(
+        segments[2],
+        await readJsonBody(req),
+        authentication.user,
+      );
       sendJson(res, 201, { data: tier });
       return true;
     }
@@ -80,8 +89,9 @@ export function createEventRoutes({ eventService, bookingService, sessionService
         sendMethodNotAllowed(res, EVENT_ACTION_METHODS, head);
         return true;
       }
-      const user = requireAuthenticatedSession(req, sessionService).user;
-      const event = await eventService.publish(segments[2], user);
+      const authentication = requireAuthenticatedSession(req, sessionService);
+      verifyRequestCsrfToken(req, sessionService, authentication.sessionId);
+      const event = await eventService.publish(segments[2], authentication.user);
       sendJson(res, 200, { data: event });
       return true;
     }
@@ -91,11 +101,12 @@ export function createEventRoutes({ eventService, bookingService, sessionService
         sendMethodNotAllowed(res, EVENT_BOOKING_METHODS, head);
         return true;
       }
-      const user = requireAuthenticatedSession(req, sessionService).user;
+      const authentication = requireAuthenticatedSession(req, sessionService);
+      verifyRequestCsrfToken(req, sessionService, authentication.sessionId);
       const booking = await bookingService.create(
         segments[2],
         await readJsonBody(req),
-        user,
+        authentication.user,
       );
       sendJson(res, 201, { data: booking });
       return true;

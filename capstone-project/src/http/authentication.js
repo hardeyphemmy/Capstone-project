@@ -31,6 +31,13 @@ export function requireAuthenticatedSession(req, sessionService) {
   };
 }
 
+export function verifyRequestCsrfToken(req, sessionService, sessionId) {
+  return sessionService.verifyCsrfToken(
+    sessionId,
+    req.headers?.['x-csrf-token'],
+  );
+}
+
 function isSecureRequest(req) {
   return req.socket?.encrypted === true;
 }

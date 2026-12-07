@@ -1,4 +1,7 @@
-import { requireAuthenticatedSession } from '../http/authentication.js';
+import {
+  requireAuthenticatedSession,
+  verifyRequestCsrfToken,
+} from '../http/authentication.js';
 import { sendJson, sendJsonError } from '../http/responses.js';
 
 const PRIVATE_HEADERS = Object.freeze({ 'Cache-Control': 'no-store' });
@@ -48,8 +51,9 @@ export function createBookingRoutes({ bookingService, sessionService }) {
         );
         return true;
       }
-      const user = requireAuthenticatedSession(req, sessionService).user;
-      const booking = await bookingService.cancel(segments[2], user);
+      const authentication = requireAuthenticatedSession(req, sessionService);
+      verifyRequestCsrfToken(req, sessionService, authentication.sessionId);
+      const booking = await bookingService.cancel(segments[2], authentication.user);
       sendJson(res, 200, { data: booking }, PRIVATE_HEADERS);
       return true;
     }
@@ -67,8 +71,9 @@ export function createBookingRoutes({ bookingService, sessionService }) {
         );
         return true;
       }
-      const user = requireAuthenticatedSession(req, sessionService).user;
-      const booking = await bookingService.pay(segments[2], user);
+      const authentication = requireAuthenticatedSession(req, sessionService);
+      verifyRequestCsrfToken(req, sessionService, authentication.sessionId);
+      const booking = await bookingService.pay(segments[2], authentication.user);
       sendJson(res, 200, { data: booking }, PRIVATE_HEADERS);
       return true;
     }

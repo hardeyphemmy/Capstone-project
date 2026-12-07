@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { InMemoryRepository } from '../src/data/in-memory-repository.js';
@@ -21,7 +21,7 @@ function createIdentity(repository, sessionService, role) {
   });
   return {
     ...user,
-    sessionId: sessionService.createSession(user.id).sessionId,
+    ...sessionService.createSession(user.id),
   };
 }
 
@@ -53,17 +53,38 @@ async function withOwnershipApi(run) {
 }
 
 function request(baseUrl, path, identity, options = {}) {
+  const { csrfToken = identity?.csrfToken, ...fetchOptions } = options;
   const headers = { ...options.headers };
   if (identity) headers.Cookie = `event_ticketing_session=${identity.sessionId}`;
-  return fetch(`${baseUrl}${path}`, { ...options, headers });
+  const method = (fetchOptions.method ?? 'GET').toUpperCase();
+  if (
+    identity
+    && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+    && typeof csrfToken === 'string'
+  ) {
+    headers['X-CSRF-Token'] = csrfToken;
+  }
+  return fetch(`${baseUrl}${path}`, { ...fetchOptions, headers });
 }
 
-function postJson(baseUrl, path, identity, body = {}) {
+function postJson(baseUrl, path, identity, body = {}, options = {}) {
   return request(baseUrl, path, identity, {
+    ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+}
+
+async function assertCsrfRejected(baseUrl, method, path, identity, body = {}) {
+  const tokens = [null, 'malformed', randomBytes(32).toString('base64url')];
+  for (const csrfToken of tokens) {
+    const response = method === 'DELETE'
+      ? await request(baseUrl, path, identity, { method, csrfToken })
+      : await postJson(baseUrl, path, identity, body, { csrfToken });
+    assert.equal(response.status, 403, `${method} ${path} should reject CSRF token.`);
+    assert.equal((await response.json()).error.code, 'INVALID_CSRF_TOKEN');
+  }
 }
 
 async function createPublishedEvent(baseUrl, organizer, ownerId) {
@@ -312,5 +333,116 @@ test('legacy bookings with NULL attendees remain unavailable to attendee operati
       assert.equal((await response.json()).error.code, 'FORBIDDEN');
     }
     assert.equal(repository.getBooking(legacyBooking.reference).attendeeId, null);
+  });
+});
+
+test('all authenticated state-changing routes reject missing, malformed and incorrect CSRF tokens', async () => {
+  await withOwnershipApi(async (baseUrl, repository, users) => {
+    const eventBody = {
+      title: 'CSRF Protection Event',
+      city: 'Lagos',
+      venue: 'Community Hall',
+      date: '2027-01-15T18:00:00.000Z',
+    };
+    await assertCsrfRejected(baseUrl, 'POST', '/api/events', users.organizer, eventBody);
+    assert.equal(repository.listEvents().length, 0);
+
+    const created = await postJson(baseUrl, '/api/events', users.organizer, eventBody);
+    assert.equal(created.status, 201);
+    const event = (await created.json()).data;
+    await assertCsrfRejected(
+      baseUrl,
+      'POST',
+      `/api/events/${event.id}/tiers`,
+      users.organizer,
+      { name: 'General', priceKobo: 1000, capacity: 4 },
+    );
+    assert.deepEqual(repository.getEvent(event.id).tiers, []);
+    const tierResponse = await postJson(
+      baseUrl,
+      `/api/events/${event.id}/tiers`,
+      users.organizer,
+      { name: 'General', priceKobo: 1000, capacity: 4 },
+    );
+    assert.equal(tierResponse.status, 201);
+    const tier = (await tierResponse.json()).data;
+
+    await assertCsrfRejected(
+      baseUrl,
+      'POST',
+      `/api/events/${event.id}/publish`,
+      users.organizer,
+    );
+    assert.equal(repository.getEvent(event.id).publicationStatus, 'draft');
+    const published = await postJson(
+      baseUrl,
+      `/api/events/${event.id}/publish`,
+      users.organizer,
+    );
+    assert.equal(published.status, 200);
+
+    const bookingBody = { tierId: tier.id, quantity: 1 };
+    await assertCsrfRejected(
+      baseUrl,
+      'POST',
+      `/api/events/${event.id}/bookings`,
+      users.attendee,
+      bookingBody,
+    );
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 0);
+    assert.equal(repository.getBookingReferenceLookup().size(), 0);
+
+    const first = await postJson(
+      baseUrl,
+      `/api/events/${event.id}/bookings`,
+      users.attendee,
+      bookingBody,
+    );
+    const firstBooking = (await first.json()).data;
+    assert.equal(first.status, 201);
+    await assertCsrfRejected(
+      baseUrl,
+      'POST',
+      `/api/bookings/${firstBooking.reference}/pay`,
+      users.attendee,
+    );
+    assert.equal(repository.getBooking(firstBooking.reference).status, 'pending');
+    const paid = await postJson(
+      baseUrl,
+      `/api/bookings/${firstBooking.reference}/pay`,
+      users.attendee,
+    );
+    assert.equal(paid.status, 200);
+    assert.equal((await paid.json()).data.status, 'paid');
+
+    const second = await postJson(
+      baseUrl,
+      `/api/events/${event.id}/bookings`,
+      users.attendee,
+      bookingBody,
+    );
+    const secondBooking = (await second.json()).data;
+    assert.equal(second.status, 201);
+    await assertCsrfRejected(
+      baseUrl,
+      'DELETE',
+      `/api/bookings/${secondBooking.reference}`,
+      users.attendee,
+    );
+    assert.equal(repository.getBooking(secondBooking.reference).status, 'pending');
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 2);
+
+    const cancelled = await request(
+      baseUrl,
+      `/api/bookings/${secondBooking.reference}`,
+      users.attendee,
+      { method: 'DELETE' },
+    );
+    assert.equal(cancelled.status, 200);
+    assert.equal((await cancelled.json()).data.status, 'cancelled');
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 1);
+
+    const publicHead = await request(baseUrl, '/api/events', undefined, { method: 'HEAD' });
+    assert.equal(publicHead.status, 200);
   });
 });
