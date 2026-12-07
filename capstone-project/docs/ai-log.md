@@ -262,3 +262,15 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused login, password, and signup tests: 15 passed, 0 failed.
 - `npm test`: 133 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7 Stage 2D: session service
+
+- Added a repository-backed session service with injectable clock and a 12-hour lifetime. It generates random session and CSRF tokens, stores only the SHA-256 CSRF hash, validates active sessions and associated users, verifies CSRF tokens with `timingSafeEqual`, and supports repeatable revocation.
+- Session validation and revocation results omit raw session IDs and CSRF data; only session creation returns the raw session ID and CSRF token. No cookies, signed tokens, routes, middleware or frontend behavior was added.
+- Added focused coverage for creation and expiry, stored token hashes, validation failures, missing users, CSRF verification and repeated revocation.
+
+### Verification
+
+- Focused session service and repository tests: 11 passed, 0 failed.
+- `npm test`: 140 tests passed, 0 failed.
+- `git diff --check`: passed.
