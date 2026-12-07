@@ -85,3 +85,102 @@ test('unavailable sold-out tiers cannot create a mock booking', async () => {
   const unchanged = await getEvent(event.id);
   assert.equal(unchanged.tiers.find((candidate) => candidate.id === tier.id).sold, tier.sold);
 });
+
+test('concurrent mock bookings cannot sell more than the last available ticket', async () => {
+  const event = await getEvent('evt-founders-breakfast');
+  const tier = event.tiers[0];
+  const ticketsLeft = tier.capacity - tier.sold;
+  assert.ok(ticketsLeft >= 4, 'fixture needs at least four tickets before the concurrency attempt');
+
+  await createBooking({
+    eventId: event.id,
+    selection: { [tier.id]: ticketsLeft - 1 },
+  });
+  const beforeAttempts = await getEvent(event.id);
+  const soldBeforeAttempts = beforeAttempts.tiers[0].sold;
+  assert.equal(beforeAttempts.tiers[0].capacity - soldBeforeAttempts, 1);
+
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 3 }, () => createBooking({
+      eventId: event.id,
+      selection: { [tier.id]: 1 },
+    })),
+  );
+  const successful = attempts.filter((result) => result.status === 'fulfilled');
+  const rejected = attempts.filter((result) => result.status === 'rejected');
+
+  assert.equal(successful.length, 1);
+  assert.equal(rejected.length, 2);
+  assert.ok(rejected.every((result) => result.reason instanceof ApiError && result.reason.code === 'SOLD_OUT'));
+
+  const afterAttempts = await getEvent(event.id);
+  const finalTier = afterAttempts.tiers[0];
+  assert.equal(finalTier.sold, soldBeforeAttempts + 1);
+  assert.equal(finalTier.sold, finalTier.capacity);
+  assert.ok(finalTier.sold <= finalTier.capacity);
+});
+
+test('paid mock bookings cannot expire or release reserved inventory', async () => {
+  const event = await getEvent('evt-online-career');
+  const originalSold = event.tiers[0].sold;
+  const booking = await createBooking({
+    eventId: event.id,
+    selection: { 'career-free': 1 },
+  });
+  const paid = await payBooking(booking.reference, { cardNumber: MOCK_PAYMENT_CARDS.success });
+
+  assert.equal(paid.status, 'paid');
+  await assert.rejects(
+    expireBooking(booking.reference),
+    (error) => error instanceof ApiError && error.code === 'INVALID_STATE',
+  );
+  await assert.rejects(
+    payBooking(booking.reference, { cardNumber: MOCK_PAYMENT_CARDS.success }),
+    (error) => error instanceof ApiError && error.code === 'INVALID_STATE',
+  );
+
+  const after = await getEvent(event.id);
+  assert.equal(after.tiers[0].sold, originalSold + 1);
+});
+
+test('paying an already-paid mock booking again leaves inventory unchanged', async () => {
+  const event = await getEvent('evt-tech-abuja');
+  const originalSold = event.tiers[0].sold;
+  const booking = await createBooking({
+    eventId: event.id,
+    selection: { 'tech-abuja-general': 1 },
+  });
+  const paid = await payBooking(booking.reference, { cardNumber: MOCK_PAYMENT_CARDS.success });
+  assert.equal(paid.status, 'paid');
+
+  const soldAfterFirstPayment = (await getEvent(event.id)).tiers[0].sold;
+  assert.equal(soldAfterFirstPayment, originalSold + 1);
+  await assert.rejects(
+    payBooking(booking.reference, { cardNumber: MOCK_PAYMENT_CARDS.success }),
+    (error) => error instanceof ApiError && error.code === 'INVALID_STATE',
+  );
+
+  const after = await getEvent(event.id);
+  assert.equal(after.tiers[0].sold, soldAfterFirstPayment);
+});
+
+test('a later unavailable tier does not partially reserve earlier tiers', async () => {
+  const event = await getEvent('evt-afrobeats-rooftop');
+  const general = event.tiers.find((tier) => tier.id === 'afro-general');
+  const soldOut = event.tiers.find((tier) => tier.id === 'afro-sold');
+
+  await assert.rejects(
+    createBooking({
+      eventId: event.id,
+      selection: {
+        'afro-general': 1,
+        'afro-sold': 1,
+      },
+    }),
+    (error) => error instanceof ApiError && error.code === 'SOLD_OUT',
+  );
+
+  const after = await getEvent(event.id);
+  assert.equal(after.tiers.find((tier) => tier.id === general.id).sold, general.sold);
+  assert.equal(after.tiers.find((tier) => tier.id === soldOut.id).sold, soldOut.sold);
+});
