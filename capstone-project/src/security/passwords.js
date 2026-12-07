@@ -19,14 +19,17 @@ const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_BYTES = 1024;
 const MAX_ENCODED_HASH_LENGTH = 160;
 
+function isValidPassword(password) {
+  return typeof password === 'string'
+    && password.length >= MIN_PASSWORD_LENGTH
+    && Buffer.byteLength(password, 'utf8') <= MAX_PASSWORD_BYTES;
+}
+
 function validatePassword(password) {
   if (typeof password !== 'string') {
     throw new TypeError('Password must be a string.');
   }
-  if (
-    password.length < MIN_PASSWORD_LENGTH
-    || Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES
-  ) {
+  if (!isValidPassword(password)) {
     throw new RangeError(
       `Password must be at least ${MIN_PASSWORD_LENGTH} characters `
       + `and no more than ${MAX_PASSWORD_BYTES} UTF-8 bytes.`,
@@ -82,7 +85,7 @@ export async function hashPassword(password) {
 }
 
 export async function verifyPassword(password, encodedHash) {
-  validatePassword(password);
+  if (!isValidPassword(password)) return false;
   const parsedHash = parsePasswordHash(encodedHash);
   if (!parsedHash) return false;
 

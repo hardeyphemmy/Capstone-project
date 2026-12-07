@@ -51,8 +51,14 @@ test('password input is validated without trimming or changing its value', async
   assert.equal(await verifyPassword(password.trim(), hash), false);
 
   await assert.rejects(hashPassword(12345678), TypeError);
-  await assert.rejects(verifyPassword(null, hash), TypeError);
   await assert.rejects(hashPassword('short7'), RangeError);
   await assert.rejects(hashPassword('é'.repeat(513)), RangeError);
-  await assert.rejects(verifyPassword('short7', hash), RangeError);
+});
+
+test('verification returns false for invalid candidate password inputs', async () => {
+  const hash = await hashPassword('Correct Horse 7!');
+
+  assert.equal(await verifyPassword(12345678, hash), false);
+  assert.equal(await verifyPassword('short7', hash), false);
+  assert.equal(await verifyPassword('é'.repeat(513), hash), false);
 });
