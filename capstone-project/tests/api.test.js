@@ -6,9 +6,13 @@ import { createApiRouter } from '../src/http/router.js';
 import { InMemoryRepository } from '../src/data/in-memory-repository.js';
 import { transitionBooking } from '../src/domain/booking-state-machine.js';
 
-async function withApiServer(run, repository = new InMemoryRepository()) {
+async function withApiServer(
+  run,
+  repository = new InMemoryRepository(),
+  { referenceGenerator } = {},
+) {
   const server = createServer(createApp({
-    apiRouter: createApiRouter({ repository }),
+    apiRouter: createApiRouter({ repository, referenceGenerator }),
   }));
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -289,6 +293,35 @@ test('insufficient inventory rejects the booking without changing stored booking
   });
 });
 
+test('duplicate booking references return 409 without reserving inventory or adding a booking', async () => {
+  const repository = new InMemoryRepository();
+  await withApiServer(async (baseUrl) => {
+    const { event, tier } = await createPublishedEvent(baseUrl, {
+      tier: { name: 'General', priceKobo: 500, capacity: 4 },
+    });
+    const lookup = repository.getBookingReferenceLookup();
+    const firstResponse = await postJson(baseUrl, `/api/events/${event.id}/bookings`, {
+      tierId: tier.id,
+      quantity: 1,
+    });
+    assert.equal(firstResponse.status, 201);
+    const firstBooking = (await firstResponse.json()).data;
+    assert.equal(firstBooking.reference, 'fixed-booking-reference');
+    assert.equal(lookup.size(), 1);
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 1);
+
+    const duplicateResponse = await postJson(baseUrl, `/api/events/${event.id}/bookings`, {
+      tierId: tier.id,
+      quantity: 1,
+    });
+    assert.equal(duplicateResponse.status, 409);
+    assert.equal((await duplicateResponse.json()).error.code, 'DUPLICATE_REFERENCE');
+    assert.equal(lookup.size(), 1);
+    assert.equal(repository.getBooking(firstBooking.reference).status, 'pending');
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 1);
+  }, repository, { referenceGenerator: () => 'fixed-booking-reference' });
+});
+
 test('draft events cannot be booked through the attendee API', async () => {
   await withApiServer(async (baseUrl, repository) => {
     const eventResponse = await postJson(baseUrl, '/api/events', {
@@ -356,6 +389,26 @@ test('malformed JSON and non-JSON request bodies return controlled errors', asyn
     });
     assert.equal(unsupported.status, 415);
     assert.equal((await unsupported.json()).error.code, 'UNSUPPORTED_MEDIA_TYPE');
+  });
+});
+
+test('oversized JSON requests return a 413 standard error envelope', async () => {
+  await withApiServer(async (baseUrl) => {
+    const body = JSON.stringify({ title: 'x'.repeat(1024 * 1024) });
+    const response = await fetch(`${baseUrl}/api/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+
+    assert.equal(response.status, 413);
+    assert.match(response.headers.get('content-type'), /^application\/json(?:;|$)/);
+    assert.deepEqual(await response.json(), {
+      error: {
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request body exceeds the allowed size.',
+      },
+    });
   });
 });
 

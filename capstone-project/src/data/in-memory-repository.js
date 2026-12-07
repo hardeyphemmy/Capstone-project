@@ -1,9 +1,14 @@
 import { BookingReferenceLookup } from '../domain/booking-reference-lookup.js';
 import { DomainError } from '../domain/errors.js';
+import { releaseTickets, reserveTickets } from '../domain/inventory.js';
 
 export class InMemoryRepository {
   #events = new Map();
   #bookings = new BookingReferenceLookup();
+
+  transaction(work) {
+    return work();
+  }
 
   addEvent(event) {
     if (this.#events.has(event.id)) {
@@ -42,5 +47,13 @@ export class InMemoryRepository {
       throw new DomainError('BOOKING_NOT_FOUND', 'Booking not found.');
     }
     return booking;
+  }
+
+  reserveInventory(_event, tier, quantity) {
+    return reserveTickets(tier, quantity);
+  }
+
+  releaseInventory(_event, tier, quantity) {
+    return releaseTickets(tier, quantity);
   }
 }

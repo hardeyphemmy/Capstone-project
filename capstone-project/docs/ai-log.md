@@ -135,3 +135,23 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - `npm run benchmark`: passed with 2 warm-up and 6 measurement rounds over 30,000 bookings and the same 2,000 lookup targets; observed medians were 2323.71 ms for `Array.find` and 0.07 ms for `Map.get`. These are environment-specific measurements, not guaranteed ratios.
 - Live server and documented `curl.exe` smoke test: `/health`, event/tier creation, publish, search, booking, mock payment, and pending-booking cancellation all returned the expected responses.
 - `git diff --check`: passed.
+
+## Build 5: SQLite persistence and overselling protection
+
+### What was added
+
+- Added `SQLiteRepository` using Node's built-in `node:sqlite` `DatabaseSync`, with normalized event, ticket-tier, and booking tables, foreign keys, integer and capacity constraints, unique booking references, parameterized statements, and a configurable persistent database path.
+- Preserved the injectable in-memory repository. Booking create, pay, and cancel operations now use a repository transaction; SQLite uses `BEGIN IMMEDIATE` and a conditional inventory update so competing connections cannot reserve beyond capacity. Booking and inventory writes commit or roll back together.
+- Wired `npm start` to SQLite by default (`TICKETING_DB_PATH` can override the database path) and added `npm run concurrency`, which submits 50 simultaneous API booking attempts against one seat.
+- Added repository integration tests for persistence across server/repository restarts, duplicate-reference rollback, and 50 independent SQLite worker connections competing for the last ticket. Updated the architecture documentation for the persistent adapter.
+- No external dependencies were added.
+
+### Verification
+
+- Runtime: Node `v26.13.1`; built-in `node:sqlite` and `DatabaseSync` available, SQLite `3.54.1`.
+- `npm test`: 86 tests passed, 0 failed.
+- `npm run concurrency`: 50 attempts; 1 booking succeeded and 49 returned `SOLD_OUT`; sold inventory remained 1/1.
+- `npm run demo`: passed.
+- `npm run benchmark`: passed; 2 warm-up and 6 measurement rounds completed. Observed medians were 911.28 ms for `Array.find` and 0.03 ms for `Map.get`; timings are environment-specific.
+- Live `npm start` smoke test: health returned 200; an event, tier, inventory count, and booking were available after restarting the server against the same SQLite file.
+- `git diff --check`: passed.

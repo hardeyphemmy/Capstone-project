@@ -26,6 +26,8 @@ export function createBooking({
   quantity,
   referenceLookup,
   referenceGenerator = randomUUID,
+  reserveInventory = (_event, targetTier, amount) => reserveTickets(targetTier, amount),
+  releaseInventory = (_event, targetTier, amount) => releaseTickets(targetTier, amount),
 } = {}) {
   if (
     !event
@@ -48,6 +50,9 @@ export function createBooking({
   }
   if (typeof referenceGenerator !== 'function') {
     throw new DomainError('VALIDATION', 'A booking reference generator must be a function.');
+  }
+  if (typeof reserveInventory !== 'function' || typeof releaseInventory !== 'function') {
+    throw new DomainError('VALIDATION', 'Inventory operations must be functions.');
   }
   if (quantity > availableTickets(tier)) {
     throw new DomainError('SOLD_OUT', 'Not enough tickets remain in this tier.');
@@ -78,11 +83,11 @@ export function createBooking({
     status: 'pending',
   };
 
-  reserveTickets(tier, quantity);
+  reserveInventory(event, tier, quantity);
   try {
     referenceLookup.add(booking);
   } catch (error) {
-    releaseTickets(tier, quantity);
+    releaseInventory(event, tier, quantity);
     throw error;
   }
   bookingLookups.set(booking, referenceLookup);

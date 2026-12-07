@@ -67,8 +67,11 @@ function requestPath(target) {
   };
 }
 
-export function createApiRouter({ repository = new InMemoryRepository() } = {}) {
-  const bookingService = new BookingService(repository);
+export function createApiRouter({
+  repository = new InMemoryRepository(),
+  referenceGenerator,
+} = {}) {
+  const bookingService = new BookingService(repository, { referenceGenerator });
   const eventRoutes = createEventRoutes({
     eventService: new EventService(repository),
     bookingService,

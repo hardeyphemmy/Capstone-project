@@ -11,8 +11,9 @@ flowchart TD
     Routes --> Services[src/services/<br/>application workflows]
     Services --> Domain[src/domain/<br/>business rules]
     Services --> Data[src/data/<br/>repository interfaces]
-    Data --> Store[(In-memory Maps)]
-    Data -. Build 5 adapter .-> SQLite[(SQLite)]
+    Data --> SQLite[src/data/sqlite-repository.js]
+    SQLite --> Store[(SQLite database)]
+    Data -. injected in tests .-> Memory[src/data/in-memory-repository.js]
     App --> Static[Allow-listed static frontend files]
     Routes --> Responses[src/http/responses.js<br/>HTTP response helpers]
     App --> Responses
@@ -22,7 +23,11 @@ The server startup file creates the Node HTTP server and reads the configured po
 
 The current `/health` flow is `scripts/dev-server.js` → `src/server/app.js` → `src/http/router.js` → `src/routes/health.js` → `src/services/health-service.js` → `src/http/responses.js`. Event and booking API requests use the event/booking route handlers and services, domain rules, and `src/data/in-memory-repository.js`. Static requests are served directly by the application from the existing public allowlist.
 
-The in-memory repository stores event records in a `Map` and uses the existing booking-reference lookup for bookings. Services depend on repository methods rather than HTTP or storage details, leaving the data adapter replaceable by SQLite in Build 5. Authentication, authorization, refunds, and frontend API integration are not part of this build.
+The development server uses `SQLiteRepository` and stores events, ticket tiers, and bookings in the database path configured by `TICKETING_DB_PATH` (default: `data/event-ticketing.sqlite`). The repository uses parameterized SQL, foreign keys, inventory checks, and unique booking references. The in-memory repository remains available for isolated tests and other injected applications.
+
+Booking creation, payment, and cancellation run within repository transactions. SQLite booking transactions use `BEGIN IMMEDIATE`; ticket reservation additionally uses a conditional update that succeeds only when the requested quantity fits the current capacity. The booking row and inventory update commit together or roll back together. The database adapter remains separate from routes, services, and domain validation.
+
+Authentication, authorization, refunds, and frontend API integration are not part of this build.
 
 ## Booking lifecycle
 
