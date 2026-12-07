@@ -42,6 +42,28 @@ const BUILD_5_SCHEMA = `
   ) STRICT;
 `;
 
+const VERSION_1_MIGRATION = `
+  CREATE TABLE users (
+    id TEXT PRIMARY KEY NOT NULL,
+    email TEXT NOT NULL COLLATE NOCASE UNIQUE
+      CHECK (email = lower(trim(email))),
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('attendee', 'organizer', 'staff')),
+    created_at TEXT NOT NULL
+      DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  ) STRICT;
+
+  ALTER TABLE events
+    ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT;
+  ALTER TABLE bookings
+    ADD COLUMN attendee_id TEXT REFERENCES users(id) ON DELETE RESTRICT;
+
+  CREATE INDEX events_owner_id_idx ON events(owner_id);
+  CREATE INDEX bookings_attendee_id_idx ON bookings(attendee_id);
+
+  PRAGMA user_version = 1;
+`;
+
 async function createDatabasePath(t) {
   const directory = await mkdtemp(join(tmpdir(), 'ticketing-migration-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -94,12 +116,38 @@ async function seedBuild5Data(dbPath) {
   }
 }
 
-test('fresh SQLite databases migrate to version 1 with a strict users table', async (t) => {
+async function seedVersionOneData(dbPath) {
+  const data = await seedBuild5Data(dbPath);
+  const database = new DatabaseSync(dbPath);
+  const user = {
+    id: 'existing-version-1-user',
+    email: 'legacy.organizer@example.com',
+    passwordHash: 'already-stored-hash',
+    role: 'organizer',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  try {
+    database.exec(VERSION_1_MIGRATION);
+    database.prepare(`
+      INSERT INTO users (id, email, password_hash, role, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(user.id, user.email, user.passwordHash, user.role, user.createdAt);
+    database.prepare('UPDATE events SET owner_id = ? WHERE id = ?')
+      .run(user.id, data.event.id);
+    database.prepare('UPDATE bookings SET attendee_id = ? WHERE reference = ?')
+      .run(user.id, data.booking.reference);
+  } finally {
+    database.close();
+  }
+  return { ...data, user };
+}
+
+test('fresh SQLite databases migrate through version 2 with users and sessions', async (t) => {
   const dbPath = await createDatabasePath(t);
   const repository = new SQLiteRepository({ dbPath });
   const database = new DatabaseSync(dbPath);
   try {
-    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 2);
     assert.equal(
       database.prepare(
         "SELECT strict FROM pragma_table_list WHERE name = 'users'",
@@ -110,10 +158,19 @@ test('fresh SQLite databases migrate to version 1 with a strict users table', as
     const userColumns = database.prepare('PRAGMA table_info(users)').all();
     assert.deepEqual(
       userColumns.map(({ name }) => name),
-      ['id', 'email', 'password_hash', 'role', 'created_at'],
+      ['id', 'email', 'password_hash', 'role', 'created_at', 'full_name', 'organization'],
     );
     assert.equal(userColumns.find(({ name }) => name === 'id').pk, 1);
-    assert.equal(userColumns.find(({ name }) => name === 'owner_id'), undefined);
+    assert.equal(
+      database.prepare(
+        "SELECT strict FROM pragma_table_list WHERE name = 'sessions'",
+      ).get().strict,
+      1,
+    );
+    assert.deepEqual(
+      database.prepare('PRAGMA table_info(sessions)').all().map(({ name }) => name),
+      ['id', 'user_id', 'created_at', 'expires_at', 'revoked_at', 'csrf_token_hash'],
+    );
 
     const eventOwner = database.prepare('PRAGMA table_info(events)').all()
       .find(({ name }) => name === 'owner_id');
@@ -130,6 +187,14 @@ test('fresh SQLite databases migrate to version 1 with a strict users table', as
     assert.ok(
       database.prepare("SELECT name FROM pragma_index_list('bookings')").all()
         .some(({ name }) => name === 'bookings_attendee_id_idx'),
+    );
+    assert.ok(
+      database.prepare("SELECT name FROM pragma_index_list('sessions')").all()
+        .some(({ name }) => name === 'sessions_user_id_idx'),
+    );
+    assert.ok(
+      database.prepare("SELECT name FROM pragma_index_list('sessions')").all()
+        .some(({ name }) => name === 'sessions_expires_at_idx'),
     );
     for (const [table, column] of [['events', 'owner_id'], ['bookings', 'attendee_id']]) {
       const foreignKey = database.prepare(`PRAGMA foreign_key_list(${table})`).all()
@@ -174,7 +239,7 @@ test('migration preserves all Build 5 events, tiers, bookings and inventory', as
   try {
     assert.deepEqual(repository.getEvent(before.event.id), before.event);
     assert.deepEqual(repository.getBooking(before.booking.reference), before.booking);
-    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 2);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM events').get().count, 1);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM ticket_tiers').get().count, 1);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM bookings').get().count, 1);
@@ -186,6 +251,38 @@ test('migration preserves all Build 5 events, tiers, bookings and inventory', as
       database.prepare('SELECT attendee_id FROM bookings WHERE reference = ?')
         .get(before.booking.reference).attendee_id,
       null,
+    );
+  } finally {
+    database.close();
+    repository.close();
+  }
+});
+
+test('an existing version 1 database migrates to version 2 without changing its data', async (t) => {
+  const dbPath = await createDatabasePath(t);
+  const before = await seedVersionOneData(dbPath);
+  const repository = new SQLiteRepository({ dbPath });
+  const database = new DatabaseSync(dbPath);
+  try {
+    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.deepEqual(repository.getEvent(before.event.id), before.event);
+    assert.deepEqual(repository.getBooking(before.booking.reference), before.booking);
+    assert.deepEqual(repository.findUserById(before.user.id), {
+      id: before.user.id,
+      fullName: null,
+      email: before.user.email,
+      organization: null,
+      role: before.user.role,
+      createdAt: before.user.createdAt,
+    });
+    assert.equal(
+      database.prepare('SELECT owner_id FROM events WHERE id = ?').get(before.event.id).owner_id,
+      before.user.id,
+    );
+    assert.equal(
+      database.prepare('SELECT attendee_id FROM bookings WHERE reference = ?')
+        .get(before.booking.reference).attendee_id,
+      before.user.id,
     );
   } finally {
     database.close();
@@ -328,13 +425,14 @@ test('incompatible version 0 schemas are rejected without modification', async (
       } finally {
         verificationDatabase.close();
       }
+
     });
   }
 });
 
-test('reopening a version 1 database preserves schema and ownership data', async (t) => {
+test('reopening a migrated version 1 database preserves schema and ownership data', async (t) => {
   const dbPath = await createDatabasePath(t);
-  const before = await seedBuild5Data(dbPath);
+  const before = await seedVersionOneData(dbPath);
   const migratedRepository = new SQLiteRepository({ dbPath });
   migratedRepository.close();
 
@@ -355,7 +453,7 @@ test('reopening a version 1 database preserves schema and ownership data', async
   const reopenedRepository = new SQLiteRepository({ dbPath });
   const reopenedDatabase = new DatabaseSync(dbPath);
   try {
-    assert.equal(reopenedDatabase.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(reopenedDatabase.prepare('PRAGMA user_version').get().user_version, 2);
     assert.equal(
       reopenedDatabase.prepare('SELECT owner_id FROM events WHERE id = ?')
         .get(before.event.id).owner_id,
@@ -421,7 +519,7 @@ test('unknown or future SQLite schema versions are rejected before initializatio
     () => new SQLiteRepository({ dbPath }),
     {
       name: 'Error',
-      message: 'Unsupported SQLite schema version 42; expected 0 or 1.',
+      message: 'Unsupported SQLite schema version 42; expected a version from 0 to 2.',
     },
   );
   const verificationDatabase = new DatabaseSync(dbPath);
@@ -435,6 +533,70 @@ test('unknown or future SQLite schema versions are rejected before initializatio
     );
   } finally {
     verificationDatabase.close();
+  }
+});
+
+test('failed version 2 migration rolls back profile fields and sessions', async (t) => {
+  const dbPath = await createDatabasePath(t);
+  const before = await seedVersionOneData(dbPath);
+  const database = new DatabaseSync(dbPath);
+  const originalSchema = database.prepare(`
+    SELECT type, name, sql
+    FROM sqlite_master
+    WHERE name NOT LIKE 'sqlite_%'
+    ORDER BY type, name
+  `).all();
+  database.close();
+
+  const originalExec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (typeof sql === 'string' && sql.includes('CREATE TABLE sessions')) {
+      return originalExec.call(this, `${sql}\nSELECT * FROM injected_missing_table;`);
+    }
+    return originalExec.call(this, sql);
+  };
+  try {
+    assert.throws(
+      () => new SQLiteRepository({ dbPath }),
+      /no such table: injected_missing_table/i,
+    );
+  } finally {
+    DatabaseSync.prototype.exec = originalExec;
+  }
+
+  const verificationDatabase = new DatabaseSync(dbPath);
+  try {
+    assert.equal(verificationDatabase.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.deepEqual(
+      verificationDatabase.prepare(`
+        SELECT type, name, sql
+        FROM sqlite_master
+        WHERE name NOT LIKE 'sqlite_%'
+        ORDER BY type, name
+      `).all(),
+      originalSchema,
+    );
+    assert.equal(
+      verificationDatabase.prepare('SELECT password_hash FROM users WHERE id = ?')
+        .get(before.user.id).password_hash,
+      before.user.passwordHash,
+    );
+    assert.equal(
+      verificationDatabase.prepare('SELECT owner_id FROM events WHERE id = ?')
+        .get(before.event.id).owner_id,
+      before.user.id,
+    );
+  } finally {
+    verificationDatabase.close();
+  }
+
+  const retryRepository = new SQLiteRepository({ dbPath });
+  try {
+    assert.equal(retryRepository.findUserById(before.user.id).email, before.user.email);
+    assert.deepEqual(retryRepository.getEvent(before.event.id), before.event);
+    assert.deepEqual(retryRepository.getBooking(before.booking.reference), before.booking);
+  } finally {
+    retryRepository.close();
   }
 });
 

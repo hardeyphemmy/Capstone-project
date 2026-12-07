@@ -1,13 +1,78 @@
+import { randomBytes, randomUUID } from 'node:crypto';
 import { BookingReferenceLookup } from '../domain/booking-reference-lookup.js';
 import { DomainError } from '../domain/errors.js';
 import { releaseTickets, reserveTickets } from '../domain/inventory.js';
+import { normalizeUserEmail, prepareNewUser, toPublicUser } from '../domain/user.js';
+import { normalizeSessionTimestamp, prepareNewSession } from '../domain/session.js';
 
 export class InMemoryRepository {
   #events = new Map();
   #bookings = new BookingReferenceLookup();
+  #users = new Map();
+  #userIdsByEmail = new Map();
+  #sessions = new Map();
 
   transaction(work) {
     return work();
+  }
+
+  createUser(input) {
+    const userInput = prepareNewUser(input);
+    if (this.#userIdsByEmail.has(userInput.email)) {
+      throw new DomainError('DUPLICATE_EMAIL', 'An account already exists for that email.');
+    }
+
+    const user = {
+      id: randomUUID(),
+      ...userInput,
+      createdAt: new Date().toISOString(),
+    };
+    this.#users.set(user.id, user);
+    this.#userIdsByEmail.set(user.email, user.id);
+    return toPublicUser(user);
+  }
+
+  findUserByEmail(email) {
+    const normalizedEmail = normalizeUserEmail(email);
+    const userId = this.#userIdsByEmail.get(normalizedEmail);
+    return toPublicUser(this.#users.get(userId));
+  }
+
+  findUserById(userId) {
+    return toPublicUser(this.#users.get(userId));
+  }
+
+  createSession(input) {
+    const sessionInput = prepareNewSession(input);
+    if (!this.#users.has(sessionInput.userId)) {
+      throw new DomainError('USER_NOT_FOUND', 'Session user was not found.');
+    }
+
+    const session = {
+      id: randomBytes(32).toString('base64url'),
+      ...sessionInput,
+      revokedAt: null,
+    };
+    this.#sessions.set(session.id, session);
+    return { ...session };
+  }
+
+  findSessionById(sessionId) {
+    const session = this.#sessions.get(sessionId);
+    return session ? { ...session } : undefined;
+  }
+
+  revokeSession(sessionId, revokedAt = new Date().toISOString()) {
+    const session = this.#sessions.get(sessionId);
+    if (!session) return undefined;
+    if (session.revokedAt === null) {
+      const timestamp = normalizeSessionTimestamp(revokedAt, 'revocation time');
+      if (Date.parse(timestamp) < Date.parse(session.createdAt)) {
+        throw new DomainError('VALIDATION', 'Session revocation cannot predate its creation.');
+      }
+      session.revokedAt = timestamp;
+    }
+    return { ...session };
   }
 
   addEvent(event) {

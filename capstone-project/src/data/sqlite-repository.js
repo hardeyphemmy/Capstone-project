@@ -1,10 +1,13 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { DomainError } from '../domain/errors.js';
+import { normalizeSessionTimestamp, prepareNewSession } from '../domain/session.js';
+import { normalizeUserEmail, prepareNewUser, toPublicUser } from '../domain/user.js';
 
 const ASYNC_FUNCTION_PROTOTYPE = Object.getPrototypeOf(async function () {});
-const CURRENT_SCHEMA_VERSION = 1;
+const CURRENT_SCHEMA_VERSION = 2;
 const BUILD_5_TABLE_NAMES = ['bookings', 'events', 'ticket_tiers'];
 const BUILD_5_COLUMNS = {
   events: [
@@ -204,19 +207,29 @@ export class SQLiteRepository {
         return;
       }
 
-      const existingSchemaObjects = this.#database.prepare(`
-        SELECT type, name
-        FROM sqlite_master
-        WHERE type IN ('table', 'view', 'trigger', 'index')
-          AND name NOT LIKE 'sqlite_%'
-        ORDER BY type, name
-      `).all();
-      if (existingSchemaObjects.length === 0) {
-        this.#createBuild5Schema();
-      } else {
-        this.#validateBuild5Schema(existingSchemaObjects);
+      if (currentVersion === 0) {
+        const existingSchemaObjects = this.#database.prepare(`
+          SELECT type, name
+          FROM sqlite_master
+          WHERE type IN ('table', 'view', 'trigger', 'index')
+            AND name NOT LIKE 'sqlite_%'
+          ORDER BY type, name
+        `).all();
+        if (existingSchemaObjects.length === 0) {
+          this.#createBuild5Schema();
+        } else {
+          this.#validateBuild5Schema(existingSchemaObjects);
+        }
+        this.#migrateToVersionOne();
       }
-      this.#migrateToVersionOne();
+
+      const versionAfterMigrationOne = this.#schemaVersion();
+      if (versionAfterMigrationOne === 1) this.#migrateToVersionTwo();
+      else if (versionAfterMigrationOne !== CURRENT_SCHEMA_VERSION) {
+        throw new Error(
+          `SQLite migration stopped at unexpected schema version ${versionAfterMigrationOne}.`,
+        );
+      }
       this.#database.exec('COMMIT;');
     } catch (error) {
       try {
@@ -271,9 +284,9 @@ export class SQLiteRepository {
   }
 
   #assertSupportedSchemaVersion(version) {
-    if (version !== 0 && version !== CURRENT_SCHEMA_VERSION) {
+    if (!Number.isInteger(version) || version < 0 || version > CURRENT_SCHEMA_VERSION) {
       throw new Error(
-        `Unsupported SQLite schema version ${version}; expected 0 or ${CURRENT_SCHEMA_VERSION}.`,
+        `Unsupported SQLite schema version ${version}; expected a version from 0 to ${CURRENT_SCHEMA_VERSION}.`,
       );
     }
   }
@@ -409,6 +422,142 @@ export class SQLiteRepository {
 
       PRAGMA user_version = 1;
     `);
+  }
+
+  #migrateToVersionTwo() {
+    this.#database.exec(`
+      ALTER TABLE users
+        ADD COLUMN full_name TEXT
+          CHECK (full_name IS NULL OR length(trim(full_name)) BETWEEN 2 AND 120);
+      ALTER TABLE users
+        ADD COLUMN organization TEXT
+          CHECK (organization IS NULL OR length(trim(organization)) BETWEEN 1 AND 160);
+
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 43),
+        user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+          DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        csrf_token_hash TEXT NOT NULL CHECK (
+          length(csrf_token_hash) = 64
+          AND csrf_token_hash NOT GLOB '*[^0-9a-f]*'
+        ),
+        CHECK (
+          julianday(created_at) IS NOT NULL
+          AND julianday(expires_at) IS NOT NULL
+          AND julianday(expires_at) > julianday(created_at)
+        ),
+        CHECK (
+          revoked_at IS NULL
+          OR (
+            julianday(revoked_at) IS NOT NULL
+            AND julianday(revoked_at) >= julianday(created_at)
+          )
+        ),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      ) STRICT;
+
+      CREATE INDEX sessions_user_id_idx ON sessions(user_id);
+      CREATE INDEX sessions_expires_at_idx ON sessions(expires_at);
+
+      PRAGMA user_version = 2;
+    `);
+  }
+
+  createUser(input) {
+    const user = prepareNewUser(input);
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    try {
+      this.#database.prepare(`
+        INSERT INTO users (
+          id, email, password_hash, role, created_at, full_name, organization
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        user.email,
+        user.passwordHash,
+        user.role,
+        createdAt,
+        user.fullName,
+        user.organization,
+      );
+    } catch (error) {
+      if (error?.message?.startsWith('UNIQUE constraint failed: users.email')) {
+        throw new DomainError('DUPLICATE_EMAIL', 'An account already exists for that email.');
+      }
+      throw error;
+    }
+
+    return this.findUserById(id);
+  }
+
+  findUserByEmail(email) {
+    const normalizedEmail = normalizeUserEmail(email);
+    const row = this.#database.prepare(`
+      SELECT id, full_name, email, organization, role, created_at
+      FROM users
+      WHERE email = ?
+    `).get(normalizedEmail);
+    return row ? toPublicUser(row) : undefined;
+  }
+
+  findUserById(userId) {
+    const row = this.#database.prepare(`
+      SELECT id, full_name, email, organization, role, created_at
+      FROM users
+      WHERE id = ?
+    `).get(userId);
+    return row ? toPublicUser(row) : undefined;
+  }
+
+  createSession(input) {
+    const session = prepareNewSession(input);
+    if (!this.findUserById(session.userId)) {
+      throw new DomainError('USER_NOT_FOUND', 'Session user was not found.');
+    }
+
+    const id = randomBytes(32).toString('base64url');
+    this.#database.prepare(`
+      INSERT INTO sessions (id, user_id, created_at, expires_at, csrf_token_hash)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(id, session.userId, session.createdAt, session.expiresAt, session.csrfTokenHash);
+    return this.findSessionById(id);
+  }
+
+  findSessionById(sessionId) {
+    const row = this.#database.prepare(`
+      SELECT id, user_id, created_at, expires_at, revoked_at, csrf_token_hash
+      FROM sessions
+      WHERE id = ?
+    `).get(sessionId);
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      revokedAt: row.revoked_at,
+      csrfTokenHash: row.csrf_token_hash,
+    };
+  }
+
+  revokeSession(sessionId, revokedAt = new Date().toISOString()) {
+    const session = this.findSessionById(sessionId);
+    if (!session) return undefined;
+    if (session.revokedAt === null) {
+      const timestamp = normalizeSessionTimestamp(revokedAt, 'revocation time');
+      if (Date.parse(timestamp) < Date.parse(session.createdAt)) {
+        throw new DomainError('VALIDATION', 'Session revocation cannot predate its creation.');
+      }
+      this.#database.prepare(`
+        UPDATE sessions SET revoked_at = ?
+        WHERE id = ? AND revoked_at IS NULL
+      `).run(timestamp, sessionId);
+    }
+    return this.findSessionById(sessionId);
   }
 
   transaction(work) {

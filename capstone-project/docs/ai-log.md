@@ -213,3 +213,16 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused SQLite migration tests: 16 passed, 0 failed.
 - `npm test`: 112 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7 Stage 1: user and session persistence
+
+- Added migration 2 after migration 1, adding nullable profile fields and a strict persistent sessions table with user, expiry, revocation and CSRF-hash constraints and indexes. Fresh initialization remains transactional, and failed migration 2 can be retried without losing version 1 data.
+- Added common validation and public-user mapping plus matching SQLite and in-memory repository methods for creating/looking up users and creating/looking up/revoking sessions. Public user results omit password hashes; no password hashing, authentication routes, token signing, middleware or frontend authentication was added.
+- Preserved legacy event and booking ownership values during both migrations.
+- Added focused migration and repository tests for fresh/version 1 migration, rollback/retry, data preservation, normalized email lookup, duplicate rejection, public-user secrecy, session expiry/revocation, persistence across reopen and adapter parity.
+
+### Verification
+
+- Focused migration and repository tests: 22 passed, 0 failed.
+- `npm test`: 118 tests passed, 0 failed.
+- `git diff --check`: passed.
