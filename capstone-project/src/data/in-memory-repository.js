@@ -69,6 +69,29 @@ export class InMemoryRepository {
     return session ? { ...session } : undefined;
   }
 
+  rotateSessionCsrfTokenHash(sessionId, csrfTokenHash, now) {
+    if (typeof csrfTokenHash !== 'string' || !/^[a-f\d]{64}$/.test(csrfTokenHash)) {
+      throw new DomainError('VALIDATION', 'A valid CSRF token hash is required.');
+    }
+    const nowTime = Date.parse(now);
+    if (!Number.isFinite(nowTime)) {
+      throw new DomainError('VALIDATION', 'A valid session timestamp is required.');
+    }
+
+    const session = this.#sessions.get(sessionId);
+    const expiresAt = Date.parse(session?.expiresAt);
+    if (
+      !session
+      || session.revokedAt !== null
+      || !Number.isFinite(expiresAt)
+      || expiresAt <= nowTime
+    ) {
+      return undefined;
+    }
+    session.csrfTokenHash = csrfTokenHash;
+    return { ...session };
+  }
+
   revokeSession(sessionId, revokedAt = new Date().toISOString()) {
     const session = this.#sessions.get(sessionId);
     if (!session) return undefined;

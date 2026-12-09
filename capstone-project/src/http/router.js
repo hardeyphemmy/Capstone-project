@@ -80,7 +80,26 @@ function requestPath(target) {
 export function createApiRouter({
   repository = new InMemoryRepository(),
   referenceGenerator,
+  applicationOrigin,
 } = {}) {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const environmentOrigin = process.env.APP_ORIGIN;
+  if (isProduction && (!environmentOrigin || !environmentOrigin.trim())) {
+    throw new TypeError('APP_ORIGIN must be set in production.');
+  }
+  const resolvedOrigin = applicationOrigin ?? environmentOrigin ?? 'http://localhost:3000';
+  if (isProduction) {
+    let productionOrigin;
+    try {
+      productionOrigin = new URL(resolvedOrigin);
+    } catch {
+      throw new TypeError('APP_ORIGIN must be a valid HTTPS origin in production.');
+    }
+    if (productionOrigin.protocol !== 'https:') {
+      throw new TypeError('APP_ORIGIN must use HTTPS in production.');
+    }
+  }
+
   const bookingService = new BookingService(repository, { referenceGenerator });
   const sessionService = new SessionService(repository);
   const eventRoutes = createEventRoutes({
@@ -93,6 +112,7 @@ export function createApiRouter({
     signupService: new SignupService(repository),
     loginService: new LoginService(repository),
     sessionService,
+    applicationOrigin: resolvedOrigin,
   });
 
   return async function routeApiRequest(req, res) {

@@ -136,6 +136,51 @@ test('CSRF verification accepts the matching token and rejects invalid tokens', 
   ));
 });
 
+test('CSRF token rotation stores only the new hash and rejects the previous token', () => {
+  const repository = new InMemoryRepository();
+  const user = addUser(repository);
+  const service = new SessionService(repository);
+  const created = service.createSession(user.id);
+
+  const rotated = service.rotateCsrfToken(created.sessionId);
+  const stored = repository.findSessionById(created.sessionId);
+
+  assert.match(rotated.csrfToken, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(rotated.csrfToken, created.csrfToken);
+  assert.equal(
+    stored.csrfTokenHash,
+    createHash('sha256').update(rotated.csrfToken).digest('hex'),
+  );
+  assert.notEqual(stored.csrfTokenHash, created.csrfToken);
+  assert.equal(service.verifyCsrfToken(created.sessionId, rotated.csrfToken), true);
+  assertInvalidCsrfToken(() => service.verifyCsrfToken(created.sessionId, created.csrfToken));
+});
+
+test('concurrent CSRF rotations leave only the token matching the final stored hash valid', async () => {
+  const repository = new InMemoryRepository();
+  const user = addUser(repository);
+  const service = new SessionService(repository);
+  const created = service.createSession(user.id);
+
+  const rotations = await Promise.all(
+    Array.from({ length: 5 }, () => Promise.resolve().then(
+      () => service.rotateCsrfToken(created.sessionId),
+    )),
+  );
+  const storedHash = repository.findSessionById(created.sessionId).csrfTokenHash;
+  const activeTokens = rotations.filter(({ csrfToken }) => (
+    createHash('sha256').update(csrfToken).digest('hex') === storedHash
+  ));
+
+  assert.equal(activeTokens.length, 1);
+  assert.equal(service.verifyCsrfToken(created.sessionId, activeTokens[0].csrfToken), true);
+  for (const { csrfToken } of rotations) {
+    if (csrfToken !== activeTokens[0].csrfToken) {
+      assertInvalidCsrfToken(() => service.verifyCsrfToken(created.sessionId, csrfToken));
+    }
+  }
+});
+
 test('session revocation is repeatable and does not expose session secrets', () => {
   const repository = new InMemoryRepository();
   const user = addUser(repository);

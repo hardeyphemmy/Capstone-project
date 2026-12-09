@@ -7,9 +7,11 @@ import { createApiRouter } from '../src/http/router.js';
 import { createApp } from '../src/server/app.js';
 import { InMemoryRepository } from '../src/data/in-memory-repository.js';
 
+const APPLICATION_ORIGIN = 'https://gatherly.example';
+
 async function withAuthServer(run, { secure = false } = {}) {
   const repository = new InMemoryRepository();
-  const routeApiRequest = createApiRouter({ repository });
+  const routeApiRequest = createApiRouter({ repository, applicationOrigin: APPLICATION_ORIGIN });
   const apiRouter = (req, res) => {
     if (secure) req.socket.encrypted = true;
     return routeApiRequest(req, res);
@@ -196,6 +198,167 @@ test('logout requires CSRF verification, revokes the session and clears cookies'
     });
     assert.equal(afterLogout.status, 401);
   });
+});
+
+test('CSRF recovery requires the configured Origin and an authenticated session', async () => {
+  await withAuthServer(async (baseUrl, repository) => {
+    const signup = await postJson(baseUrl, '/api/auth/signup', {
+      role: 'attendee',
+      fullName: 'Ada Obi',
+      email: 'csrf-origin@example.com',
+      password: 'Correct Horse 7!',
+    });
+    const cookies = responseCookies(signup);
+    const cookie = cookieRequestHeader(cookies);
+    const sessionId = cookieValue(cookiePair(cookies, SESSION_COOKIE_NAME));
+    const originalHash = repository.findSessionById(sessionId).csrfTokenHash;
+
+    const unauthenticated = await postJson(
+      baseUrl,
+      '/api/auth/csrf',
+      {},
+      { Origin: APPLICATION_ORIGIN },
+    );
+    assert.equal(unauthenticated.status, 401);
+
+    const missingOrigin = await postJson(
+      baseUrl,
+      '/api/auth/csrf',
+      {},
+      { Cookie: cookie },
+    );
+    assert.equal(missingOrigin.status, 403);
+    assert.deepEqual(await missingOrigin.json(), {
+      error: { code: 'FORBIDDEN', message: 'Request origin is not allowed.' },
+    });
+
+    const mismatchedOrigin = await postJson(
+      baseUrl,
+      '/api/auth/csrf',
+      {},
+      { Cookie: cookie, Origin: 'https://attacker.example' },
+    );
+    assert.equal(mismatchedOrigin.status, 403);
+    assert.deepEqual(await mismatchedOrigin.json(), {
+      error: { code: 'FORBIDDEN', message: 'Request origin is not allowed.' },
+    });
+    assert.equal(repository.findSessionById(sessionId).csrfTokenHash, originalHash);
+
+    const invalidSession = await postJson(
+      baseUrl,
+      '/api/auth/csrf',
+      {},
+      {
+        Cookie: `${SESSION_COOKIE_NAME}=malformed`,
+        Origin: APPLICATION_ORIGIN,
+      },
+    );
+    assert.equal(invalidSession.status, 401);
+    assert.deepEqual(await invalidSession.json(), {
+      error: { code: 'INVALID_SESSION', message: 'Session is invalid or no longer active.' },
+    });
+  });
+});
+
+test('CSRF recovery rejects malformed and null Origin values', async () => {
+  await withAuthServer(async (baseUrl) => {
+    const signup = await postJson(baseUrl, '/api/auth/signup', {
+      role: 'attendee',
+      fullName: 'Ada Obi',
+      email: 'csrf-malformed-origin@example.com',
+      password: 'Correct Horse 7!',
+    });
+    const cookie = cookieRequestHeader(responseCookies(signup));
+
+    for (const origin of ['https://gatherly.example/path', 'null']) {
+      const response = await postJson(
+        baseUrl,
+        '/api/auth/csrf',
+        {},
+        { Cookie: cookie, Origin: origin },
+      );
+      assert.equal(response.status, 403);
+      assert.deepEqual(await response.json(), {
+        error: { code: 'FORBIDDEN', message: 'Request origin is not allowed.' },
+      });
+    }
+  });
+});
+
+test('CSRF recovery rotates the token without exposing or replacing the session cookie', async () => {
+  await withAuthServer(async (baseUrl, repository) => {
+    const signup = await postJson(baseUrl, '/api/auth/signup', {
+      role: 'attendee',
+      fullName: 'Ada Obi',
+      email: 'csrf-rotation@example.com',
+      password: 'Correct Horse 7!',
+    });
+    const signupBody = await signup.json();
+    const cookies = responseCookies(signup);
+    const cookie = cookieRequestHeader(cookies);
+    const sessionId = cookieValue(cookiePair(cookies, SESSION_COOKIE_NAME));
+
+    const recovery = await postJson(
+      baseUrl,
+      '/api/auth/csrf',
+      {},
+      { Cookie: cookie, Origin: APPLICATION_ORIGIN },
+    );
+    assert.equal(recovery.status, 200);
+    assert.equal(recovery.headers.get('cache-control'), 'no-store');
+    assert.equal(recovery.headers.getSetCookie().length, 0);
+    const body = await recovery.json();
+    assert.match(body.data.csrfToken, /^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(body.data.csrfToken, signupBody.data.csrfToken);
+    assert.deepEqual(Object.keys(body.data), ['csrfToken']);
+    assert.equal(Object.hasOwn(body.data, 'sessionId'), false);
+
+    const storedHash = repository.findSessionById(sessionId).csrfTokenHash;
+    assert.notEqual(storedHash, body.data.csrfToken);
+
+    const oldToken = await postJson(
+      baseUrl,
+      '/api/auth/logout',
+      {},
+      {
+        Cookie: cookie,
+        'X-CSRF-Token': signupBody.data.csrfToken,
+      },
+    );
+    assert.equal(oldToken.status, 403);
+    assert.deepEqual(await oldToken.json(), {
+      error: { code: 'INVALID_CSRF_TOKEN', message: 'CSRF token is invalid.' },
+    });
+
+    const newToken = await postJson(
+      baseUrl,
+      '/api/auth/logout',
+      {},
+      {
+        Cookie: cookie,
+        'X-CSRF-Token': body.data.csrfToken,
+      },
+    );
+    assert.equal(newToken.status, 200);
+  });
+});
+
+test('production router configuration requires APP_ORIGIN and HTTPS', () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousAppOrigin = process.env.APP_ORIGIN;
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.APP_ORIGIN;
+    assert.throws(() => createApiRouter(), /APP_ORIGIN must be set in production/);
+
+    process.env.APP_ORIGIN = 'http://gatherly.example';
+    assert.throws(() => createApiRouter(), /APP_ORIGIN must use HTTPS in production/);
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousAppOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousAppOrigin;
+  }
 });
 
 test('HTTPS auth responses mark the session cookie Secure and HttpOnly', async () => {

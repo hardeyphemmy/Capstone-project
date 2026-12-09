@@ -563,6 +563,29 @@ export class SQLiteRepository {
     };
   }
 
+  rotateSessionCsrfTokenHash(sessionId, csrfTokenHash, now) {
+    if (typeof csrfTokenHash !== 'string' || !/^[a-f\d]{64}$/.test(csrfTokenHash)) {
+      throw new DomainError('VALIDATION', 'A valid CSRF token hash is required.');
+    }
+    const nowTime = Date.parse(now);
+    if (!Number.isFinite(nowTime)) {
+      throw new DomainError('VALIDATION', 'A valid session timestamp is required.');
+    }
+
+    this.#database.prepare(`
+      UPDATE sessions
+      SET csrf_token_hash = ?
+      WHERE id = ? AND revoked_at IS NULL AND julianday(expires_at) > julianday(?)
+    `).run(csrfTokenHash, sessionId, new Date(nowTime).toISOString());
+    const session = this.findSessionById(sessionId);
+    return session
+      && session.revokedAt === null
+      && Number.isFinite(Date.parse(session.expiresAt))
+      && Date.parse(session.expiresAt) > nowTime
+      ? session
+      : undefined;
+  }
+
   revokeSession(sessionId, revokedAt = new Date().toISOString()) {
     const session = this.findSessionById(sessionId);
     if (!session) return undefined;

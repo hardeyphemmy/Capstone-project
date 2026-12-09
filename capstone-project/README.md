@@ -68,6 +68,8 @@ npm start        # http://localhost:3000
 npm test         # unit tests, Node's built-in runner
 ```
 
+The API validates `Origin` on `POST /api/auth/csrf`. Set `APP_ORIGIN` to the exact deployed application origin (for example, `https://tickets.example.com`); it defaults to `http://localhost:3000` for local development.
+
 No packages to install. The pages run on mock data from `js/data/events.js`, accessed only through `js/api.js`. Add `?mock=error` or `?mock=empty` to a page URL to preview the event error and empty states.
 
 The Build 6 checkout is also mock-only. It holds selected sample inventory for five minutes. Use `4242 4242 4242 4242` for a successful demo payment or `4000 0000 0000 0002` to preview a decline and retry. No real payment is processed, and card details are not saved or sent to the backend.

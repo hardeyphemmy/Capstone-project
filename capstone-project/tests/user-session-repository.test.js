@@ -99,8 +99,43 @@ test('user and session repository methods behave consistently across adapters', 
         assert.deepEqual(repository.findSessionById(session.id), session);
         assert.equal(repository.findSessionById('missing-session'), undefined);
 
+        const rotatedHash = 'c'.repeat(64);
+        const rotatedSession = repository.rotateSessionCsrfTokenHash(
+          session.id,
+          rotatedHash,
+          '2027-01-01T06:00:00.000Z',
+        );
+        assert.equal(rotatedSession.csrfTokenHash, rotatedHash);
+        assert.equal(repository.findSessionById(session.id).csrfTokenHash, rotatedHash);
+        assert.equal(
+          repository.rotateSessionCsrfTokenHash(
+            session.id,
+            'd'.repeat(64),
+            sessionInput.expiresAt,
+          ),
+          undefined,
+        );
+        assert.equal(repository.findSessionById(session.id).csrfTokenHash, rotatedHash);
+        assert.equal(
+          repository.rotateSessionCsrfTokenHash(
+            'missing-session',
+            'e'.repeat(64),
+            '2027-01-01T06:00:00.000Z',
+          ),
+          undefined,
+        );
+
         const revoked = repository.revokeSession(session.id, '2027-01-01T12:00:00.000Z');
         assert.equal(revoked.revokedAt, '2027-01-01T12:00:00.000Z');
+        assert.equal(
+          repository.rotateSessionCsrfTokenHash(
+            session.id,
+            'f'.repeat(64),
+            '2027-01-01T12:00:00.000Z',
+          ),
+          undefined,
+        );
+        assert.equal(repository.findSessionById(session.id).csrfTokenHash, rotatedHash);
         assert.equal(
           repository.revokeSession(session.id, '2027-01-01T18:00:00.000Z').revokedAt,
           '2027-01-01T12:00:00.000Z',

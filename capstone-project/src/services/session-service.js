@@ -99,6 +99,18 @@ export class SessionService {
     };
   }
 
+  rotateCsrfToken(sessionId) {
+    this.#requireActiveSession(sessionId);
+    const csrfToken = randomBytes(TOKEN_BYTES).toString('base64url');
+    const updatedSession = this.repository.rotateSessionCsrfTokenHash(
+      sessionId,
+      csrfTokenHash(csrfToken),
+      this.#now().toISOString(),
+    );
+    if (!updatedSession) throw invalidSession();
+    return { csrfToken };
+  }
+
   verifyCsrfToken(sessionId, token) {
     const { session } = this.#requireActiveSession(sessionId);
     if (!isValidToken(token) || !/^[a-f\d]{64}$/.test(session.csrfTokenHash ?? '')) {
