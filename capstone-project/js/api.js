@@ -21,6 +21,64 @@ export class ApiError extends Error {
   }
 }
 
+let csrfToken;
+const CSRF_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+async function apiRequest(path, { method = 'GET', body, csrf = false } = {}) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (csrf) {
+    if (!csrfToken) {
+      throw new ApiError('INVALID_CSRF_TOKEN', 'Your session token is unavailable. Please sign in again.');
+    }
+    headers['X-CSRF-Token'] = csrfToken;
+  }
+
+  const serializedBody = body === undefined ? undefined : JSON.stringify(body);
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      ...(serializedBody === undefined ? {} : { body: serializedBody }),
+    });
+  } catch {
+    throw new ApiError('NETWORK', 'Could not reach the server. Check your connection and try again.');
+  }
+  if (response.status === 401) csrfToken = undefined;
+
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    if (!response.ok) {
+      throw new ApiError('HTTP_ERROR', `The server returned an error (${response.status}).`);
+    }
+    throw new ApiError('INVALID_RESPONSE', 'The server returned an invalid response.');
+  }
+
+  if (!response.ok) {
+    const error = payload?.error;
+    if (typeof error?.code === 'string' && typeof error?.message === 'string') {
+      if (csrf && error.code === 'INVALID_CSRF_TOKEN') csrfToken = undefined;
+      throw new ApiError(error.code, error.message);
+    }
+    throw new ApiError('HTTP_ERROR', `The server returned an error (${response.status}).`);
+  }
+  if (!payload || !Object.hasOwn(payload, 'data')) {
+    throw new ApiError('INVALID_RESPONSE', 'The server returned an invalid response.');
+  }
+  return payload.data;
+}
+
+function rememberCsrfToken(token) {
+  if (typeof token !== 'string' || !CSRF_TOKEN_PATTERN.test(token)) {
+    throw new ApiError('INVALID_RESPONSE', 'The server did not return a valid CSRF token.');
+  }
+  csrfToken = token;
+}
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Developer switch to preview states: add ?mock=error or ?mock=empty to any page URL.
@@ -74,11 +132,6 @@ export function getEvent(id) {
 export function listCategories() {
   return Promise.resolve(clone(CATEGORIES));
 }
-
-export const NOT_IMPLEMENTED_MESSAGES = {
-  login: 'Sign-in is not connected yet. Accounts and roles arrive in Build 7.',
-  register: 'Account creation is not connected yet. Accounts and roles arrive in Build 7.',
-};
 
 /** Reserve selected mock tickets and create a pending checkout. */
 export function createBooking({ eventId, selection } = {}) {
@@ -204,12 +257,35 @@ export async function expireBooking(reference) {
   return clone(record.booking);
 }
 
-export async function login() {
-  await wait(LATENCY_MS);
-  throw new ApiError('NOT_IMPLEMENTED', NOT_IMPLEMENTED_MESSAGES.login);
+export async function register(input) {
+  const data = await apiRequest('/api/auth/signup', { method: 'POST', body: input });
+  rememberCsrfToken(data?.csrfToken);
+  return data.user;
 }
 
-export async function register() {
-  await wait(LATENCY_MS);
-  throw new ApiError('NOT_IMPLEMENTED', NOT_IMPLEMENTED_MESSAGES.register);
+export async function login(credentials) {
+  const data = await apiRequest('/api/auth/login', { method: 'POST', body: credentials });
+  rememberCsrfToken(data?.csrfToken);
+  return data.user;
+}
+
+export async function recoverCsrfToken() {
+  const data = await apiRequest('/api/auth/csrf', { method: 'POST' });
+  rememberCsrfToken(data?.csrfToken);
+}
+
+export async function getCurrentUser() {
+  const data = await apiRequest('/api/auth/me');
+  if (!data?.user) {
+    throw new ApiError('INVALID_RESPONSE', 'The server did not return the current user.');
+  }
+  if (!csrfToken) await recoverCsrfToken();
+  return data.user;
+}
+
+export async function logout() {
+  if (!csrfToken) await recoverCsrfToken();
+  const data = await apiRequest('/api/auth/logout', { method: 'POST', csrf: true });
+  csrfToken = undefined;
+  return data;
 }

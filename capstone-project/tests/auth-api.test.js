@@ -350,9 +350,44 @@ test('production router configuration requires APP_ORIGIN and HTTPS', () => {
     process.env.NODE_ENV = 'production';
     delete process.env.APP_ORIGIN;
     assert.throws(() => createApiRouter(), /APP_ORIGIN must be set in production/);
+    assert.throws(
+      () => createApiRouter({ applicationOrigin: 'https://frontend.example' }),
+      /APP_ORIGIN must be set in production/,
+    );
 
     process.env.APP_ORIGIN = 'http://gatherly.example';
     assert.throws(() => createApiRouter(), /APP_ORIGIN must use HTTPS in production/);
+    assert.throws(
+      () => createApiRouter({ applicationOrigin: 'https://frontend.example' }),
+      /APP_ORIGIN must use HTTPS in production/,
+    );
+
+    for (const invalidOrigin of [
+      'not an origin',
+      'https://gatherly.example/path',
+      'https://gatherly.example?query=value',
+      'https://gatherly.example#fragment',
+      'https://user@gatherly.example',
+    ]) {
+      process.env.APP_ORIGIN = invalidOrigin;
+      assert.throws(
+        () => createApiRouter({ applicationOrigin: 'https://frontend.example' }),
+        /APP_ORIGIN must/,
+      );
+    }
+
+    process.env.APP_ORIGIN = 'https://gatherly.example';
+    assert.doesNotThrow(() => createApiRouter({
+      applicationOrigin: 'https://frontend.example',
+    }));
+    assert.throws(
+      () => createApiRouter({ applicationOrigin: 'http://frontend.example' }),
+      /applicationOrigin must use HTTPS in production/,
+    );
+    assert.throws(
+      () => createApiRouter({ applicationOrigin: 'https://frontend.example/path' }),
+      /applicationOrigin must/,
+    );
   } finally {
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;

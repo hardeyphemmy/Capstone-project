@@ -77,28 +77,52 @@ function requestPath(target) {
   };
 }
 
-export function createApiRouter({
-  repository = new InMemoryRepository(),
-  referenceGenerator,
-  applicationOrigin,
-} = {}) {
+function parseConfiguredOrigin(value, settingName) {
+  if (typeof value !== 'string') {
+    throw new TypeError(`${settingName} must be a valid HTTP(S) origin.`);
+  }
+  let origin;
+  try {
+    origin = new URL(value);
+  } catch {
+    throw new TypeError(`${settingName} must be a valid HTTP(S) origin.`);
+  }
+  if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== value) {
+    throw new TypeError(`${settingName} must contain only an HTTP(S) origin.`);
+  }
+  return origin;
+}
+
+export function createApiRouter(options = {}) {
+  const {
+    repository = new InMemoryRepository(),
+    referenceGenerator,
+    applicationOrigin,
+  } = options;
   const isProduction = process.env.NODE_ENV === 'production';
   const environmentOrigin = process.env.APP_ORIGIN;
   if (isProduction && (!environmentOrigin || !environmentOrigin.trim())) {
     throw new TypeError('APP_ORIGIN must be set in production.');
   }
-  const resolvedOrigin = applicationOrigin ?? environmentOrigin ?? 'http://localhost:3000';
+
+  const parsedEnvironmentOrigin = environmentOrigin === undefined
+    ? undefined
+    : parseConfiguredOrigin(environmentOrigin, 'APP_ORIGIN');
+  const hasApplicationOrigin = Object.hasOwn(options, 'applicationOrigin');
+  const parsedApplicationOrigin = hasApplicationOrigin
+    ? parseConfiguredOrigin(applicationOrigin, 'applicationOrigin')
+    : undefined;
   if (isProduction) {
-    let productionOrigin;
-    try {
-      productionOrigin = new URL(resolvedOrigin);
-    } catch {
-      throw new TypeError('APP_ORIGIN must be a valid HTTPS origin in production.');
-    }
-    if (productionOrigin.protocol !== 'https:') {
+    if (parsedEnvironmentOrigin.protocol !== 'https:') {
       throw new TypeError('APP_ORIGIN must use HTTPS in production.');
     }
+    if (parsedApplicationOrigin && parsedApplicationOrigin.protocol !== 'https:') {
+      throw new TypeError('applicationOrigin must use HTTPS in production.');
+    }
   }
+  const resolvedOrigin = parsedApplicationOrigin?.origin
+    ?? parsedEnvironmentOrigin?.origin
+    ?? 'http://localhost:3000';
 
   const bookingService = new BookingService(repository, { referenceGenerator });
   const sessionService = new SessionService(repository);
