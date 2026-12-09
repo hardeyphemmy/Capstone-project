@@ -9,9 +9,11 @@ initLayout('');
 const form = $('#login-form');
 const message = $('#form-message');
 const submit = $('#submit');
+let submitting = false;
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (submitting) return;
   showFormMessage(message, '');
   const values = Object.fromEntries(new FormData(form));
   const errors = validateLogin(values);
@@ -21,14 +23,16 @@ form.addEventListener('submit', async (event) => {
     return;
   }
 
+  submitting = true;
   setBusy(submit, true, 'Log in', 'Logging in…');
   try {
     await login({ email: values.email.trim(), password: values.password });
+    window.location.assign('/index.html');
   } catch (error) {
-    // Honest about the current state: the backend does not exist yet.
     const text = error instanceof ApiError ? error.message : 'Something went wrong. Please try again.';
-    showFormMessage(message, text, error.code === 'NOT_IMPLEMENTED' ? 'notice' : 'error');
+    showFormMessage(message, text, 'error');
   } finally {
+    submitting = false;
     setBusy(submit, false, 'Log in', 'Logging in…');
   }
 });

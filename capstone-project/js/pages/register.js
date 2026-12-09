@@ -11,6 +11,7 @@ const message = $('#form-message');
 const submit = $('#submit');
 const orgField = $('#organization-field');
 const roleInfo = $('#role-info');
+let submitting = false;
 
 function currentRole() {
   return form.querySelector('input[name="role"]:checked')?.value ?? '';
@@ -54,6 +55,7 @@ form.addEventListener('change', (event) => {
 // ----- Submit -----
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (submitting) return;
   showFormMessage(message, '');
   const data = new FormData(form);
   const values = { ...Object.fromEntries(data), role: currentRole(), terms: data.has('terms') };
@@ -64,13 +66,16 @@ form.addEventListener('submit', async (event) => {
     return;
   }
 
+  submitting = true;
   setBusy(submit, true, 'Create account', 'Creating account…');
   try {
     await register({ role: values.role, fullName: values.fullName.trim(), email: values.email.trim(), organization: values.organization?.trim(), password: values.password });
+    window.location.assign('/index.html');
   } catch (error) {
     const text = error instanceof ApiError ? error.message : 'Something went wrong. Please try again.';
-    showFormMessage(message, text, error.code === 'NOT_IMPLEMENTED' ? 'notice' : 'error');
+    showFormMessage(message, text, 'error');
   } finally {
+    submitting = false;
     setBusy(submit, false, 'Create account', 'Creating account…');
   }
 });
