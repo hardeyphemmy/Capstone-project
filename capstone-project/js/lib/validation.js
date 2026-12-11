@@ -52,6 +52,20 @@ export function passwordProblems(password) {
   return problems;
 }
 
+export function passwordStrength(password) {
+  const value = String(password ?? '');
+  if (!value) return { score: 0, label: 'Enter a password' };
+  const score = [
+    value.length >= 8,
+    value.length >= 12,
+    /[A-Za-z]/.test(value) && /\d/.test(value),
+    /[a-z]/.test(value) && /[A-Z]/.test(value),
+    /[^A-Za-z0-9]/.test(value),
+  ].filter(Boolean).length;
+  const label = score >= 4 ? 'Strong' : score >= 3 ? 'Good' : score >= 2 ? 'Fair' : 'Weak';
+  return { score, label };
+}
+
 export function validateRegister(values) {
   const errors = {};
   if (!Object.hasOwn(ROLES, values.role)) errors.role = 'Choose how you will use the platform.';

@@ -39,3 +39,12 @@ export function showFormMessage(target, text, kind = 'notice') {
   box.textContent = text;
   target.append(box);
 }
+
+export function bindPasswordToggle(input, button) {
+  button.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.textContent = show ? 'Hide' : 'Show';
+    button.setAttribute('aria-label', `${show ? 'Hide' : 'Show'} password`);
+  });
+}

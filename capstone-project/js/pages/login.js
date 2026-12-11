@@ -1,20 +1,28 @@
-import { initLayout } from '../components/layout.js';
-import { login, ApiError } from '../api.js';
-import { validateLogin } from '../lib/validation.js';
-import { showErrors, focusFirstError, setBusy, showFormMessage } from '../lib/forms.js';
-import { $ } from '../lib/dom.js';
+import { initLayout } from "../components/layout.js";
+import { login, ApiError } from "../api.js";
+import { validateLogin } from "../lib/validation.js";
+import {
+  showErrors,
+  focusFirstError,
+  setBusy,
+  showFormMessage,
+  bindPasswordToggle,
+} from "../lib/forms.js";
+import { $ } from "../lib/dom.js";
 
-initLayout('');
+initLayout("");
 
-const form = $('#login-form');
-const message = $('#form-message');
-const submit = $('#submit');
+const form = $("#login-form");
+const message = $("#form-message");
+const submit = $("#submit");
 let submitting = false;
 
-form.addEventListener('submit', async (event) => {
+bindPasswordToggle($("#password"), $("#password-toggle"));
+
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (submitting) return;
-  showFormMessage(message, '');
+  showFormMessage(message, "");
   const values = Object.fromEntries(new FormData(form));
   const errors = validateLogin(values);
   showErrors(form, errors);
@@ -24,15 +32,18 @@ form.addEventListener('submit', async (event) => {
   }
 
   submitting = true;
-  setBusy(submit, true, 'Log in', 'Logging in…');
+  setBusy(submit, true, "Log in", "Logging in…");
   try {
     await login({ email: values.email.trim(), password: values.password });
-    window.location.assign('/index.html');
+    window.location.assign("/index.html");
   } catch (error) {
-    const text = error instanceof ApiError ? error.message : 'Something went wrong. Please try again.';
-    showFormMessage(message, text, 'error');
+    const text =
+      error instanceof ApiError
+        ? error.message
+        : "Something went wrong. Please try again.";
+    showFormMessage(message, text, "error");
   } finally {
     submitting = false;
-    setBusy(submit, false, 'Log in', 'Logging in…');
+    setBusy(submit, false, "Log in", "Logging in…");
   }
 });
