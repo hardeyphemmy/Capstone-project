@@ -437,8 +437,10 @@ test("CSRF recovery rotates the token without exposing or replacing the session 
 test("production router configuration requires APP_ORIGIN and HTTPS", () => {
   const previousNodeEnv = process.env.NODE_ENV;
   const previousAppOrigin = process.env.APP_ORIGIN;
+  const previousTicketSigningSecret = process.env.TICKET_SIGNING_SECRET;
   try {
     process.env.NODE_ENV = "production";
+    process.env.TICKET_SIGNING_SECRET = "test-ticket-signing-secret-at-least-32-bytes";
     delete process.env.APP_ORIGIN;
     assert.throws(
       () => createApiRouter(),
@@ -494,6 +496,8 @@ test("production router configuration requires APP_ORIGIN and HTTPS", () => {
     else process.env.NODE_ENV = previousNodeEnv;
     if (previousAppOrigin === undefined) delete process.env.APP_ORIGIN;
     else process.env.APP_ORIGIN = previousAppOrigin;
+    if (previousTicketSigningSecret === undefined) delete process.env.TICKET_SIGNING_SECRET;
+    else process.env.TICKET_SIGNING_SECRET = previousTicketSigningSecret;
   }
 });
 
@@ -519,3 +523,4 @@ test("HTTPS auth responses mark the session cookie Secure and HttpOnly", async (
     { secure: true },
   );
 });
+
