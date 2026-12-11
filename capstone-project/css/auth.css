@@ -36,6 +36,60 @@
   gap: var(--space-4);
 }
 
+.auth-password {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.auth-password .input {
+  padding-right: 68px;
+}
+
+.auth-password__toggle {
+  position: absolute;
+  right: var(--space-3);
+  min-width: 44px;
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-password__toggle:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--color-dark);
+  outline-offset: 1px;
+}
+
+.password-strength {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.password-strength span {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+}
+
+.password-strength span.is-active[data-level='weak'],
+.password-strength span.is-active[data-level='fair'] {
+  background: #c0523f;
+}
+
+.password-strength span.is-active[data-level='good'] {
+  background: #bd841c;
+}
+
+.password-strength span.is-active[data-level='strong'] {
+  background: #2f7b59;
+}
+
 .auth__switch {
   margin-top: var(--space-5);
   font-size: var(--text-sm);

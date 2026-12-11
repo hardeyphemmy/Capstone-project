@@ -1,7 +1,7 @@
 import { initLayout } from '../components/layout.js';
 import { login, ApiError } from '../api.js';
 import { validateLogin } from '../lib/validation.js';
-import { showErrors, focusFirstError, setBusy, showFormMessage } from '../lib/forms.js';
+import { showErrors, focusFirstError, setBusy, showFormMessage, bindPasswordToggle } from '../lib/forms.js';
 import { $ } from '../lib/dom.js';
 
 initLayout('');
@@ -9,6 +9,7 @@ initLayout('');
 const form = $('#login-form');
 const message = $('#form-message');
 const submit = $('#submit');
+bindPasswordToggle($('#password'), $('#password-toggle'));
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();

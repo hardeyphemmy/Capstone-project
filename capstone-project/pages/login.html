@@ -29,7 +29,10 @@
             </div>
             <div class="field">
               <label for="password">Password</label>
-              <input class="input" id="password" name="password" type="password" autocomplete="current-password" data-field="password" />
+              <div class="auth-password">
+                <input class="input" id="password" name="password" type="password" autocomplete="current-password" data-field="password" />
+                <button class="auth-password__toggle" id="password-toggle" type="button" aria-controls="password" aria-label="Show password">Show</button>
+              </div>
               <p class="field-error" id="err-password"></p>
             </div>
             <div id="form-message" role="status"></div>

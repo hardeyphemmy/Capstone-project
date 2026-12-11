@@ -51,14 +51,22 @@
 
             <div class="field">
               <label for="password">Password</label>
-              <input class="input" id="password" name="password" type="password" autocomplete="new-password" data-field="password" aria-describedby="password-hint" />
+              <div class="auth-password">
+                <input class="input" id="password" name="password" type="password" autocomplete="new-password" data-field="password" aria-describedby="password-hint password-strength-text" />
+                <button class="auth-password__toggle" id="password-toggle" type="button" aria-controls="password" aria-label="Show password">Show</button>
+              </div>
               <p class="hint" id="password-hint">At least 8 characters, with a letter and a number.</p>
+              <div class="password-strength" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+              <p class="hint" id="password-strength-text" aria-live="polite">Enter a password</p>
               <p class="field-error" id="err-password"></p>
             </div>
 
             <div class="field">
               <label for="confirmPassword">Confirm password</label>
-              <input class="input" id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" data-field="confirmPassword" />
+              <div class="auth-password">
+                <input class="input" id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" data-field="confirmPassword" />
+                <button class="auth-password__toggle" id="confirm-password-toggle" type="button" aria-controls="confirmPassword" aria-label="Show password">Show</button>
+              </div>
               <p class="field-error" id="err-confirmPassword"></p>
             </div>
 

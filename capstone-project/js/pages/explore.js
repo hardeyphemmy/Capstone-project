@@ -33,6 +33,8 @@ function writeFormFromCriteria() {
   form.elements.date.value = criteria.date;
   form.elements.from.value = criteria.from;
   form.elements.to.value = criteria.to;
+  form.elements.minPrice.value = criteria.minPrice;
+  form.elements.maxPrice.value = criteria.maxPrice;
   for (const radio of $$('input[name="mode"]', form)) radio.checked = radio.value === criteria.mode;
   sortSelect.value = sortKey;
 }
@@ -47,6 +49,8 @@ function readCriteriaFromForm() {
     date: data.get('date'),
     from: data.get('from') ?? '',
     to: data.get('to') ?? '',
+    minPrice: data.get('minPrice') ?? '',
+    maxPrice: data.get('maxPrice') ?? '',
   };
 }
 
@@ -82,6 +86,22 @@ function validateDates() {
   return !message;
 }
 
+function validatePrices() {
+  const error = $('#price-error');
+  const minimum = criteria.minPrice === '' ? null : Number(criteria.minPrice);
+  const maximum = criteria.maxPrice === '' ? null : Number(criteria.maxPrice);
+  const invalid = (minimum !== null && (!Number.isFinite(minimum) || minimum < 0))
+    || (maximum !== null && (!Number.isFinite(maximum) || maximum < 0))
+    || (minimum !== null && maximum !== null && minimum > maximum);
+  error.textContent = invalid ? 'Enter valid amounts, with the maximum at or above the minimum.' : '';
+  for (const input of [form.elements.minPrice, form.elements.maxPrice]) {
+    input.setAttribute('aria-invalid', String(invalid));
+    if (invalid) input.setAttribute('aria-describedby', 'price-error');
+    else input.removeAttribute('aria-describedby');
+  }
+  return !invalid;
+}
+
 // ---------- Rendering ----------
 function activeChipList() {
   const labelFor = (key) => {
@@ -94,10 +114,12 @@ function activeChipList() {
         const preset = DATE_PRESETS.find((p) => p.value === criteria.date)?.label ?? criteria.date;
         return criteria.date === 'custom' ? `${criteria.from || '…'} to ${criteria.to || '…'}` : preset;
       }
+      case 'minPrice': return `From ₦${Number(criteria.minPrice).toLocaleString('en-NG')}`;
+      case 'maxPrice': return `Up to ₦${Number(criteria.maxPrice).toLocaleString('en-NG')}`;
       default: return '';
     }
   };
-  return ['q', 'category', 'city', 'mode', 'date']
+  return ['q', 'category', 'city', 'mode', 'date', 'minPrice', 'maxPrice']
     .filter((key) => criteria[key] !== DEFAULT_CRITERIA[key])
     .map((key) =>
       el(
@@ -124,13 +146,13 @@ function activeChipList() {
 }
 
 function renderResults() {
-  const valid = validateDates();
+  const valid = validateDates() && validatePrices();
   const matches = valid ? sortEvents(filterEvents(events, criteria), sortKey) : [];
   const title = $('#results-title');
 
   if (!valid) {
-    title.textContent = 'Check your dates';
-    mount(resultsTarget, emptyState({ title: 'Fix the date range', message: 'The end date must be on or after the start date.' }));
+    title.textContent = 'Check your filters';
+    mount(resultsTarget, emptyState({ title: 'Fix the filter values', message: 'Check the date range and ticket price amounts.' }));
     return;
   }
 

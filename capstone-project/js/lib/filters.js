@@ -1,6 +1,7 @@
 // Search and filter logic for the Explore page. Pure functions: they never
 // change the list they receive (see Build 2 in docs/milestones.md).
 import { dateRangeFor, DATE_PRESETS } from './dates.js';
+import { cheapestAvailableTier } from './booking.js';
 
 export const DEFAULT_CRITERIA = Object.freeze({
   q: '',
@@ -10,6 +11,8 @@ export const DEFAULT_CRITERIA = Object.freeze({
   date: 'any',
   from: '',
   to: '',
+  minPrice: '',
+  maxPrice: '',
 });
 
 /** Reads criteria from a URLSearchParams, ignoring unknown or malformed values. */
@@ -25,6 +28,8 @@ export function criteriaFromParams(params) {
     date: DATE_PRESETS.some((preset) => preset.value === date) ? date : 'any',
     from: pick('from'),
     to: pick('to'),
+    minPrice: pick('minPrice'),
+    maxPrice: pick('maxPrice'),
   };
 }
 
@@ -65,6 +70,11 @@ function matchesText(event, query) {
 export function filterEvents(events, criteria, now = new Date()) {
   const c = { ...DEFAULT_CRITERIA, ...criteria };
   const range = dateRangeFor(c.date, now, { from: c.from, to: c.to });
+  const minimum = c.minPrice === '' ? null : Number(c.minPrice);
+  const maximum = c.maxPrice === '' ? null : Number(c.maxPrice);
+  if ((minimum !== null && (!Number.isFinite(minimum) || minimum < 0))
+    || (maximum !== null && (!Number.isFinite(maximum) || maximum < 0))
+    || (minimum !== null && maximum !== null && minimum > maximum)) return [];
 
   return events.filter((event) => {
     if (!matchesText(event, c.q)) return false;
@@ -75,6 +85,10 @@ export function filterEvents(events, criteria, now = new Date()) {
     const start = new Date(event.startsAt);
     if (range.from && start < range.from) return false;
     if (range.to && start >= range.to) return false;
+    const cheapestPrice = cheapestAvailableTier(event)?.priceKobo / 100;
+    if (cheapestPrice === undefined) return false;
+    if (minimum !== null && cheapestPrice < minimum) return false;
+    if (maximum !== null && cheapestPrice > maximum) return false;
     return true;
   });
 }

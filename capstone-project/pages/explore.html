@@ -62,6 +62,21 @@
               <select class="select" id="f-date" name="date"></select>
             </div>
 
+            <fieldset class="field filters__group">
+              <legend class="label">Ticket price (NGN)</legend>
+              <div class="date-range">
+                <div class="field">
+                  <label for="f-min-price">Minimum</label>
+                  <input class="input" id="f-min-price" name="minPrice" type="number" min="0" step="500" inputmode="numeric" placeholder="0" />
+                </div>
+                <div class="field">
+                  <label for="f-max-price">Maximum</label>
+                  <input class="input" id="f-max-price" name="maxPrice" type="number" min="0" step="500" inputmode="numeric" placeholder="Any" />
+                </div>
+              </div>
+              <p class="field-error" id="price-error" role="alert"></p>
+            </fieldset>
+
             <div class="date-range" id="date-range" hidden>
               <div class="field">
                 <label for="f-from">From</label>
@@ -84,7 +99,9 @@
             <div class="field results__sort">
               <label for="f-sort">Sort by</label>
               <select class="select" id="f-sort">
-                <option value="date">Soonest first</option>
+                <option value="date">Upcoming</option>
+                <option value="newest">Newest</option>
+                <option value="popularity">Popularity</option>
                 <option value="price-asc">Price: low to high</option>
                 <option value="price-desc">Price: high to low</option>
                 <option value="availability">Most seats left</option>

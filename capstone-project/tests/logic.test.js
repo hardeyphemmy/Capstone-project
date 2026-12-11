@@ -7,7 +7,8 @@ import { formatPrice, formatTotal } from '../js/lib/format.js';
 import {
   availability, isTierSoldOut, setQuantity, summarize, maxSelectable, MAX_TICKETS_PER_BOOKING,
 } from '../js/lib/booking.js';
-import { validateLogin, validateRegister } from '../js/lib/validation.js';
+import { validateLogin, validateRegister, passwordStrength } from '../js/lib/validation.js';
+import { sortEvents } from '../js/lib/sort.js';
 
 // Wednesday 2026-12-09, 10:00 Lagos
 const NOW = lagosDate(2026, 11, 9, 10);
@@ -51,6 +52,23 @@ test('category, city and mode filters combine', () => {
   assert.equal(filterEvents(events, { mode: 'online', city: 'Lagos' }, NOW).length, 0);
 });
 
+test('price filters use the cheapest ticket price and reject invalid ranges', () => {
+  const underFiveThousand = filterEvents(events, { maxPrice: '5000' }, NOW);
+  assert.ok(underFiveThousand.every((event) => Math.min(...event.tiers.map((tier) => tier.priceKobo)) <= 500000));
+  assert.ok(filterEvents(events, { minPrice: '5000', maxPrice: '5000' }, NOW).some((event) => event.id === 'evt-founders-breakfast'));
+  assert.equal(filterEvents(events, { maxPrice: '5000' }).some((event) => event.id === 'evt-afrobeats-rooftop'), false);
+  assert.equal(filterEvents(events, { maxPrice: '6500' }).some((event) => event.id === 'evt-afrobeats-rooftop'), true);
+  assert.deepEqual(filterEvents(events, { minPrice: '6000', maxPrice: '5000' }, NOW), []);
+});
+
+test('newest and popularity sorting use publish dates and tickets sold', () => {
+  const newest = sortEvents(events, 'newest');
+  const popular = sortEvents(events, 'popularity');
+  assert.equal(newest[0].id, 'evt-online-career');
+  assert.equal(popular[0].id, 'evt-abuja-street-food');
+  assert.deepEqual(sortEvents(events, 'date').map((event) => event.id), events.map((event) => event.id));
+});
+
 test('date presets: today, next 7 days, and custom ranges', () => {
   assert.equal(filterEvents(events, { date: 'today' }, NOW).length, 0);
   const week = filterEvents(events, { date: 'week' }, NOW);
@@ -75,12 +93,12 @@ test('parseDateInput rejects impossible dates', () => {
 });
 
 test('criteria round-trip through URL params and ignore bad modes', () => {
-  const criteria = { q: 'jazz', category: 'Music', city: 'Enugu', mode: 'in-person', date: 'month', from: '', to: '' };
+  const criteria = { q: 'jazz', category: 'Music', city: 'Enugu', mode: 'in-person', date: 'month', from: '', to: '', minPrice: '1000', maxPrice: '5000' };
   assert.deepEqual(criteriaFromParams(criteriaToParams(criteria)), criteria);
   assert.equal(criteriaFromParams(new URLSearchParams('mode=hologram')).mode, 'all');
   assert.equal(criteriaToParams({}).toString(), '');
   // q, category, city, mode and date are active; from/to belong to "date".
-  assert.equal(countActiveFilters(criteria), 5);
+  assert.equal(countActiveFilters(criteria), 7);
   assert.equal(countActiveFilters({}), 0);
 });
 
@@ -140,6 +158,12 @@ test('login validation', () => {
   assert.deepEqual(validateLogin({ email: 'a@b.co', password: 'x' }), {});
   assert.ok(validateLogin({ email: 'bad', password: '' }).email);
   assert.ok(validateLogin({ email: 'bad', password: '' }).password);
+});
+
+test('password strength responds to length and character variety', () => {
+  assert.deepEqual(passwordStrength(''), { score: 0, label: 'Enter a password' });
+  assert.equal(passwordStrength('abc12345').label, 'Fair');
+  assert.equal(passwordStrength('LongPass123!').label, 'Strong');
 });
 
 test('register validation is role-aware', () => {

@@ -1,7 +1,7 @@
 import { initLayout } from '../components/layout.js';
 import { register, ApiError } from '../api.js';
-import { validateRegister, ROLES } from '../lib/validation.js';
-import { showErrors, focusFirstError, setBusy, showFormMessage } from '../lib/forms.js';
+import { validateRegister, passwordStrength, ROLES } from '../lib/validation.js';
+import { showErrors, focusFirstError, setBusy, showFormMessage, bindPasswordToggle } from '../lib/forms.js';
 import { el, $, mount } from '../lib/dom.js';
 
 initLayout('');
@@ -11,6 +11,21 @@ const message = $('#form-message');
 const submit = $('#submit');
 const orgField = $('#organization-field');
 const roleInfo = $('#role-info');
+const password = $('#password');
+const strengthText = $('#password-strength-text');
+const strengthBars = [...document.querySelectorAll('.password-strength span')];
+
+bindPasswordToggle(password, $('#password-toggle'));
+bindPasswordToggle($('#confirmPassword'), $('#confirm-password-toggle'));
+
+password.addEventListener('input', () => {
+  const strength = passwordStrength(password.value);
+  strengthText.textContent = strength.label;
+  strengthBars.forEach((bar, index) => {
+    bar.classList.toggle('is-active', index < strength.score);
+    bar.dataset.level = strength.label.toLowerCase();
+  });
+});
 
 function currentRole() {
   return form.querySelector('input[name="role"]:checked')?.value ?? '';
