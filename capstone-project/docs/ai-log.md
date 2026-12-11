@@ -434,3 +434,69 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused frontend, waitlist API, mock-checkout and event-search tests: 31 passed, 0 failed.
 - Full `npm test`: 221 passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 8: debugging exercise documentation
+
+- Created `docs/build-8-debugging-exercise.md` documenting two actual waitlist defects: state mutation during GET offer listing and acceptance of quantities exceeding ticket-tier capacity.
+- Recorded the expected behaviour, investigation, root causes, corrections, regression tests and debugging method.
+- Included the focused and full-suite verification results from the relevant stages, keeping the test counts distinct.
+- The exercise documents AI-assisted review findings and the student's requested corrections. No personal learning reflection was supplied, so none has been attributed to the student.
+
+## Build 8: backend lifecycle and request-size verification
+
+### What was reviewed and improved
+
+- Reviewed the development server shutdown sequence. Updated `scripts/dev-server.js` to stop the expiry worker immediately when shutdown begins, stop accepting new HTTP connections, wait for active server requests and expiry work to finish, and then close the SQLite repository.
+- Reviewed the JSON request-body size protection. Added a chunked HTTP request test to verify that streamed request bodies exceeding the 1 MB limit receive the standard `413 PAYLOAD_TOO_LARGE` response.
+- Kept the existing oversized JSON request test as a separate test, preserving coverage for the declared request-size check.
+- Corrected the test placement so both oversized-body tests run independently.
+
+### AI assistance and student verification
+
+- AI reviewed the server lifecycle, expiry worker, request parser and related tests, then suggested the shutdown-order improvement and additional streamed-body coverage.
+- The student applied the code and test changes, ran the commands and reviewed the test results.
+- The existing backend implementation and unrelated frontend work were preserved.
+
+### Verification
+
+- `node --check scripts/dev-server.js`: passed.
+- Focused expiry-worker and server tests: 17 passed, 0 failed.
+- API tests: 15 passed, 0 failed.
+- Full `npm test`: 226 passed, 0 failed, 0 skipped.
+- `git diff --check`: no whitespace errors. Git reported an LF-to-CRLF line-ending warning for `tests/frontend-waitlist.test.js`.
+
+## Build 9: signed tickets, staff check-in and security
+
+### What was added
+
+- Added ticket domain logic with valid, checked-in and revoked states, including validation of ticket transitions.
+- Added HMAC-SHA256 signed QR tokens and signature verification using a secret of at least 32 bytes.
+- Added in-memory and SQLite ticket storage, including database schema migration version 6.
+- Added automatic ticket issuance when a booking is paid, attendee ticket listing, and staff check-in through authenticated API routes.
+- Made ticket issuance idempotent and protected check-in against repeated scans, including simultaneous scan attempts.
+- Added ticket revocation when a paid booking is cancelled and refunded.
+- Added shared security headers, including Content Security Policy, content-type protection, frame protection, referrer policy and permissions policy.
+- Added API rate limiting with configurable limits, retry information and bounded client tracking. The health endpoint and static-file requests remain outside the API rate limit.
+- Created a GitHub Actions workflow at `.github/workflows/ci.yml` to run the test suite on pushes and pull requests.
+
+### AI assistance, student decisions and corrections
+
+- AI assisted with reviewing the ticket lifecycle, signature verification, SQLite persistence, API integration, security headers, rate limiting and automated tests.
+- The student implemented the changes, ran the commands, reviewed the code and checked the test results.
+- Initial check-in coverage was extended to test simultaneous scans against both in-memory and SQLite repositories, not only sequential scans.
+- Rate-limiter client tracking was bounded and expired entries are cleaned up when capacity is reached.
+- Security-header tests were added to verify that the headers are applied to health, API and static-file responses.
+- The CI workflow has been created locally. A successful remote GitHub Actions run has not yet been verified.
+- No personal learning reflection was supplied, so none has been attributed to the student.
+
+### Verification
+
+- Ticket domain tests: 7 passed, 0 failed.
+- Ticket-signature tests: 7 passed, 0 failed.
+- Ticket-service tests, including simultaneous check-in tests: 10 passed, 0 failed.
+- Ticket API integration test: 1 passed, 0 failed.
+- Rate-limiter unit tests: 6 passed, 0 failed.
+- Rate-limiter API integration test: 1 passed, 0 failed.
+- Server security-header tests: 15 passed, 0 failed.
+- Full `npm test`: 260 passed, 0 failed, 0 skipped.
+- Relevant JavaScript syntax checks: passed.

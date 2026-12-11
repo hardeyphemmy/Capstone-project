@@ -12,11 +12,11 @@ You will build a full-stack ticketing platform over nine weekly Build sessions, 
 
 ## What you will build
 
-| Role | What they can do |
-|---|---|
-| **Organizer** | Create, edit and publish events and ticket tiers. See bookings for their own events only. |
-| **Attendee** | Browse and search events, book tickets, pay (mock payment), cancel and get a refund, join waitlists, see their own tickets. |
-| **Staff** | Scan tickets at the door for events they are assigned to. Nothing else. |
+| Role          | What they can do                                                                                                            |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Organizer** | Create, edit and publish events and ticket tiers. See bookings for their own events only.                                   |
+| **Attendee**  | Browse and search events, book tickets, pay (mock payment), cancel and get a refund, join waitlists, see their own tickets. |
+| **Staff**     | Scan tickets at the door for events they are assigned to. Nothing else.                                                     |
 
 The finished project has a website (HTML, CSS, JavaScript), a JavaScript API, and a database. Payments are simulated: no real money moves.
 
@@ -85,3 +85,28 @@ js/pages/         one script per page
 scripts/          dev server and artwork generator
 tests/            node:test unit tests
 ```
+
+@'
+
+## Implemented Platform Capabilities
+
+The backend and frontend implementation includes:
+
+- **Event management:** Organizers can create, update and publish events and ticket tiers.
+- **Event discovery:** Attendees can browse, search, filter and sort published events.
+- **Booking and payments:** Ticket reservations, mock payments, booking expiry and cancellation.
+- **Concurrency protection:** Database transactions prevent overselling when multiple attendees attempt to book the last available ticket.
+- **Authentication and authorization:** Account registration, login, role-based access and ownership checks.
+- **Waitlists:** FIFO waitlist processing, timed offers and automatic expiry handling.
+- **Refunds:** Refund calculations based on the event's proximity, with ticket inventory released appropriately.
+- **Signed QR tickets:** Paid bookings receive signed tickets that can be retrieved by their owners.
+- **Staff check-in:** Authorized staff can validate tickets, with protection against forged and repeated scans.
+- **Security:** Security headers, API rate limiting, signed ticket tokens and CSRF protection.
+- **Automated testing:** Node's built-in test runner covers domain logic, APIs, persistence, authentication, ticketing and security.
+
+### Build 9 documentation
+
+See [docs/build-9.md](docs/build-9.md) for the signed-ticket, staff check-in and security implementation details.
+
+See [docs/ai-log.md](docs/ai-log.md) for the development and verification record.
+'@ | Add-Content .\README.md
