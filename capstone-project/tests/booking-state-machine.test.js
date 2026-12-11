@@ -7,12 +7,13 @@ import {
 } from '../src/domain/booking-state-machine.js';
 
 test('exports the booking states and explicit allowed transitions', () => {
-  assert.deepEqual(Object.values(BOOKING_STATES), ['pending', 'paid', 'cancelled', 'expired']);
+  assert.deepEqual(Object.values(BOOKING_STATES), ['pending', 'paid', 'cancelled', 'expired', 'refunded']);
   assert.deepEqual(ALLOWED_BOOKING_TRANSITIONS, {
     pending: ['paid', 'cancelled', 'expired'],
-    paid: [],
+    paid: ['refunded'],
     cancelled: [],
     expired: [],
+    refunded: [],
   });
 });
 
@@ -25,7 +26,7 @@ test('allows every supported transition from pending', () => {
 });
 
 test('rejects paying a cancelled or expired booking without mutation', () => {
-  for (const status of ['cancelled', 'expired']) {
+  for (const status of ['cancelled', 'expired', 'refunded']) {
     const booking = { id: 'booking-1', status, reference: 'BK-1' };
     const before = structuredClone(booking);
 
@@ -51,10 +52,12 @@ test('rejects repeated cancellation and all transitions out of terminal states',
   }
 });
 
-test('paid bookings cannot be cancelled in Build 3', () => {
+test('paid bookings can only transition to refunded', () => {
   const booking = { id: 'booking-1', status: 'paid' };
   assert.throws(() => transitionBooking(booking, 'cancelled'), { code: 'INVALID_STATE' });
   assert.deepEqual(booking, { id: 'booking-1', status: 'paid' });
+  assert.strictEqual(transitionBooking(booking, 'refunded'), booking);
+  assert.equal(booking.status, 'refunded');
 });
 
 test('rejects invalid booking states, destinations and booking values without mutation', () => {

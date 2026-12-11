@@ -5,6 +5,7 @@ export const BOOKING_STATES = Object.freeze({
   PAID: 'paid',
   CANCELLED: 'cancelled',
   EXPIRED: 'expired',
+  REFUNDED: 'refunded',
 });
 
 export const ALLOWED_BOOKING_TRANSITIONS = Object.freeze({
@@ -13,9 +14,10 @@ export const ALLOWED_BOOKING_TRANSITIONS = Object.freeze({
     BOOKING_STATES.CANCELLED,
     BOOKING_STATES.EXPIRED,
   ]),
-  [BOOKING_STATES.PAID]: Object.freeze([]),
+  [BOOKING_STATES.PAID]: Object.freeze([BOOKING_STATES.REFUNDED]),
   [BOOKING_STATES.CANCELLED]: Object.freeze([]),
   [BOOKING_STATES.EXPIRED]: Object.freeze([]),
+  [BOOKING_STATES.REFUNDED]: Object.freeze([]),
 });
 
 const VALID_STATES = new Set(Object.values(BOOKING_STATES));

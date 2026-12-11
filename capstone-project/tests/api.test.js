@@ -13,7 +13,7 @@ const apiSessions = new Map();
 async function withApiServer(
   run,
   repository = new InMemoryRepository(),
-  { referenceGenerator } = {},
+  { referenceGenerator, clock } = {},
 ) {
   const sessionService = new SessionService(repository);
   const organizer = repository.createUser({
@@ -30,7 +30,7 @@ async function withApiServer(
     role: 'attendee',
   });
   const server = createServer(createApp({
-    apiRouter: createApiRouter({ repository, referenceGenerator }),
+    apiRouter: createApiRouter({ repository, referenceGenerator, clock }),
   }));
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -257,7 +257,7 @@ test('missing event, tier and booking resources return JSON 404 responses', asyn
   });
 });
 
-test('booking, mock payment and cancellation preserve inventory and lifecycle state', async () => {
+test('booking, mock payment, pending cancellation and paid refund preserve lifecycle state', async () => {
   await withApiServer(async (baseUrl, repository) => {
     const { event, tier } = await createPublishedEvent(baseUrl, {
       tier: { name: 'General', priceKobo: 1250, capacity: 4 },
@@ -283,28 +283,32 @@ test('booking, mock payment and cancellation preserve inventory and lifecycle st
     const paidCancel = await apiFetch(baseUrl, `/api/bookings/${booking.reference}`, {
       method: 'DELETE',
     });
-    assert.equal(paidCancel.status, 409);
-    assert.equal((await paidCancel.json()).error.code, 'INVALID_STATE');
-    assert.equal(repository.getEvent(event.id).tiers[0].sold, 2);
+    assert.equal(paidCancel.status, 200);
+    const refundedBooking = (await paidCancel.json()).data;
+    assert.equal(refundedBooking.status, 'refunded');
+    assert.ok(Number.isSafeInteger(refundedBooking.refundAmountKobo));
+    assert.equal(refundedBooking.totalPriceKobo, 2500);
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 0);
 
     const pendingResponse = await postJson(baseUrl, `/api/events/${event.id}/bookings`, {
       tierId: tier.id,
       quantity: 2,
     });
     const pendingBooking = (await pendingResponse.json()).data;
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 2);
     const cancelResponse = await apiFetch(baseUrl, `/api/bookings/${pendingBooking.reference}`, {
       method: 'DELETE',
     });
     assert.equal(cancelResponse.status, 200);
     assert.equal((await cancelResponse.json()).data.status, 'cancelled');
-    assert.equal(repository.getEvent(event.id).tiers[0].sold, 2);
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 0);
 
     const repeatedCancel = await apiFetch(baseUrl, `/api/bookings/${pendingBooking.reference}`, {
       method: 'DELETE',
     });
     assert.equal(repeatedCancel.status, 409);
     assert.equal((await repeatedCancel.json()).error.code, 'INVALID_STATE');
-    assert.equal(repository.getEvent(event.id).tiers[0].sold, 2);
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 0);
 
     const payCancelled = await postJson(
       baseUrl,
@@ -313,6 +317,75 @@ test('booking, mock payment and cancellation preserve inventory and lifecycle st
     assert.equal(payCancelled.status, 409);
     assert.equal((await payCancelled.json()).error.code, 'INVALID_STATE');
   });
+});
+
+test('refund preview is authenticated, and DELETE records the same paid-booking refund once', async () => {
+  let now = Date.parse('2027-01-01T12:00:00.000Z');
+  const clock = { now: () => now };
+  await withApiServer(async (baseUrl, repository) => {
+    const eventDate = new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const { event, tier } = await createPublishedEvent(baseUrl, {
+      date: eventDate,
+      tier: { name: 'General', priceKobo: 101, capacity: 2 },
+    });
+    const created = await postJson(baseUrl, `/api/events/${event.id}/bookings`, {
+      tierId: tier.id,
+      quantity: 1,
+    });
+    const booking = (await created.json()).data;
+    assert.equal((await postJson(baseUrl, `/api/bookings/${booking.reference}/pay`)).status, 200);
+
+    const previewResponse = await apiFetch(
+      baseUrl,
+      `/api/bookings/${booking.reference}/refund-preview`,
+    );
+    assert.equal(previewResponse.status, 200);
+    const preview = (await previewResponse.json()).data;
+    assert.equal(preview.refundAmountKobo, 101);
+    assert.equal(preview.refundPercent, 100);
+
+    const noCsrfCancel = await fetch(`${baseUrl}/api/bookings/${booking.reference}`, {
+      method: 'DELETE',
+      headers: { Cookie: `event_ticketing_session=${apiSessions.get(baseUrl).attendee.sessionId}` },
+    });
+    assert.equal(noCsrfCancel.status, 403);
+    assert.equal(repository.getBooking(booking.reference).status, 'paid');
+
+    const otherAttendee = repository.createUser({
+      fullName: 'Other Attendee',
+      email: `other-${randomUUID()}@example.com`,
+      passwordHash: 'test-password-hash',
+      role: 'attendee',
+    });
+    const otherSession = new SessionService(repository).createSession(otherAttendee.id);
+    const forbiddenPreview = await fetch(
+      `${baseUrl}/api/bookings/${booking.reference}/refund-preview`,
+      { headers: { Cookie: `event_ticketing_session=${otherSession.sessionId}` } },
+    );
+    assert.equal(forbiddenPreview.status, 403);
+
+    const unauthenticatedPreview = await fetch(
+      `${baseUrl}/api/bookings/${booking.reference}/refund-preview`,
+    );
+    assert.equal(unauthenticatedPreview.status, 401);
+
+    const cancelResponse = await apiFetch(baseUrl, `/api/bookings/${booking.reference}`, {
+      method: 'DELETE',
+    });
+    assert.equal(cancelResponse.status, 200);
+    const refunded = (await cancelResponse.json()).data;
+    assert.equal(refunded.status, 'refunded');
+    assert.equal(refunded.totalPriceKobo, 101);
+    assert.equal(refunded.refundAmountKobo, preview.refundAmountKobo);
+    assert.equal(refunded.refundedAt, new Date(now).toISOString());
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 0);
+
+    const repeatCancel = await apiFetch(baseUrl, `/api/bookings/${booking.reference}`, {
+      method: 'DELETE',
+    });
+    assert.equal(repeatCancel.status, 409);
+    assert.equal(repository.getEvent(event.id).tiers[0].sold, 0);
+  }, new InMemoryRepository(), { clock });
 });
 
 test('insufficient inventory rejects the booking without changing stored bookings or inventory', async () => {

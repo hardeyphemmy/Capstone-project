@@ -94,9 +94,35 @@ async function simulate(produce) {
 let cache;
 const allEvents = () => (cache ??= buildEvents());
 const bookings = new Map();
+const backendBookings = new Map();
 let nextBookingId = 0;
 
 const clone = (value) => structuredClone(value);
+const backendEvents = new Map();
+
+function presentBackendEvent(event) {
+  const presented = {
+    ...event,
+    backend: true,
+    summary: `${event.title} in ${event.city}`,
+    description: [],
+    category: 'Events',
+    mode: 'in-person',
+    address: event.city,
+    startsAt: event.date,
+    endsAt: new Date(Date.parse(event.date) + 2 * 60 * 60 * 1000).toISOString(),
+    featured: false,
+    image: 'community.svg',
+    organizer: { name: 'Event organizer', bio: 'Hosted on Gatherly.', eventsHosted: 1 },
+    tiers: event.tiers.map((tier) => ({ ...tier, description: '' })),
+  };
+  backendEvents.set(presented.id, presented);
+  return presented;
+}
+
+async function loadBackendEvents() {
+  return (await apiRequest('/api/events')).map(presentBackendEvent);
+}
 
 function findBooking(reference) {
   const record = bookings.get(reference);
@@ -114,7 +140,15 @@ function releaseBooking(record) {
 
 /** All published events, soonest first. */
 export function listEvents() {
-  return simulate(() => (mockMode() === 'empty' ? [] : clone(allEvents())));
+  return simulate(async () => {
+    if (mockMode() === 'empty') return [];
+    try {
+      const events = await loadBackendEvents();
+      return clone(events.length ? events : allEvents());
+    } catch {
+      return clone(allEvents());
+    }
+  });
 }
 
 export function listFeaturedEvents() {
@@ -122,7 +156,14 @@ export function listFeaturedEvents() {
 }
 
 export function getEvent(id) {
-  return simulate(() => {
+  return simulate(async () => {
+    if (mockMode() === 'empty') throw new ApiError('NOT_FOUND', 'We could not find that event.');
+    try {
+      const live = backendEvents.get(id) ?? (await loadBackendEvents()).find((event) => event.id === id);
+      if (live) return clone(live);
+    } catch {
+      // Keep sample events available while the live event API is unavailable.
+    }
     const event = allEvents().find((e) => e.id === id);
     if (!event || mockMode() === 'empty') throw new ApiError('NOT_FOUND', 'We could not find that event.');
     return clone(event);
@@ -135,6 +176,16 @@ export function listCategories() {
 
 /** Reserve selected mock tickets and create a pending checkout. */
 export function createBooking({ eventId, selection } = {}) {
+  const backendEvent = backendEvents.get(eventId);
+  if (backendEvent) {
+    if (!selection || Object.keys(selection).length !== 1) {
+      return Promise.reject(new ApiError('VALIDATION', 'Choose tickets from one tier at a time for a live event.'));
+    }
+    const [tierId, quantity] = Object.entries(selection)[0];
+    return apiRequest(`/api/events/${encodeURIComponent(eventId)}/bookings`, {
+      method: 'POST', body: { tierId, quantity }, csrf: true,
+    }).then((booking) => rememberBackendBooking(toCheckoutBooking(booking, backendEvent, backendEvent.tiers.find((tier) => tier.id === tierId))));
+  }
   return simulate(() => {
     if (
       typeof eventId !== 'string'
@@ -215,6 +266,11 @@ export function createBooking({ eventId, selection } = {}) {
 
 /** Pay a pending mock checkout; only the documented demo cards are accepted. */
 export function payBooking(reference, { cardNumber } = {}) {
+  const backendBooking = backendBookings.get(reference);
+  if (backendBooking) {
+    return apiRequest(`/api/bookings/${encodeURIComponent(reference)}/pay`, { method: 'POST', csrf: true })
+      .then((booking) => ({ ...backendBooking, status: booking.status }));
+  }
   return simulate(() => {
     const record = findBooking(reference);
     if (record.booking.status === 'pending' && Date.now() >= record.booking.expiresAt) {
@@ -255,6 +311,58 @@ export async function expireBooking(reference) {
   }
   releaseBooking(record);
   return clone(record.booking);
+}
+
+function toCheckoutBooking(booking, event, tier) {
+  return {
+    ...booking,
+    backend: true,
+    eventTitle: event.title,
+    totalQuantity: booking.quantity,
+    totalPriceKobo: booking.totalPriceKobo,
+    createdAt: Date.parse(booking.createdAt),
+    expiresAt: Date.parse(booking.expiresAt),
+    lines: [{
+      tierId: booking.tierId,
+      name: tier?.name ?? 'Ticket',
+      quantity: booking.quantity,
+      unitKobo: booking.unitPriceKobo,
+      lineKobo: booking.totalPriceKobo,
+    }],
+  };
+}
+
+function rememberBackendBooking(booking) {
+  backendBookings.set(booking.reference, booking);
+  return booking;
+}
+
+export async function listWaitlistOffers() {
+  const [offers, events] = await Promise.all([
+    apiRequest('/api/waitlist/offers'),
+    loadBackendEvents(),
+  ]);
+  const eventById = new Map(events.map((event) => [event.id, event]));
+  return offers.map((offer) => {
+    const event = eventById.get(offer.eventId);
+    const tier = event?.tiers.find((candidate) => candidate.id === offer.tierId);
+    return { ...offer, eventTitle: event?.title ?? 'Gatherly event', tierName: tier?.name ?? 'Ticket tier', event };
+  });
+}
+
+export async function joinWaitlist({ eventId, tierId, quantity }) {
+  return apiRequest('/api/waitlist', {
+    method: 'POST', body: { eventId, tierId, quantity }, csrf: true,
+  });
+}
+
+export async function acceptWaitlistOffer(offer) {
+  const event = offer.event ?? backendEvents.get(offer.eventId);
+  if (!event) throw new ApiError('NOT_FOUND', 'The event for this offer is no longer available.');
+  const booking = await apiRequest(`/api/waitlist/offers/${encodeURIComponent(offer.id)}/accept`, {
+    method: 'POST', body: {}, csrf: true,
+  });
+  return rememberBackendBooking(toCheckoutBooking(booking, event, event.tiers.find((tier) => tier.id === offer.tierId)));
 }
 
 export async function register(input) {

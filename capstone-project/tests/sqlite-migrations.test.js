@@ -172,12 +172,32 @@ async function seedVersionOneData(dbPath) {
   };
 }
 
-test('fresh SQLite databases migrate through version 2 with users and sessions', async (t) => {
+test('fresh SQLite databases migrate through version 5 with waitlist tables and booking refunds', async (t) => {
   const dbPath = await createDatabasePath(t);
   const repository = new SQLiteRepository({ dbPath });
   const database = new DatabaseSync(dbPath);
   try {
-    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.deepEqual(
+      database.prepare('PRAGMA table_info(waitlist_entries)').all().map(({ name }) => name),
+      ['id', 'event_id', 'tier_id', 'attendee_id', 'quantity', 'position', 'queued_at', 'status'],
+    );
+    assert.deepEqual(
+      database.prepare('PRAGMA table_info(waitlist_offers)').all().map(({ name }) => name),
+      ['id', 'waitlist_entry_id', 'attendee_id', 'event_id', 'tier_id', 'quantity', 'offered_at', 'expires_at', 'status', 'accepted_at', 'booking_reference'],
+    );
+    assert.equal(
+      database.prepare("SELECT strict FROM pragma_table_list WHERE name = 'waitlist_entries'").get().strict,
+      1,
+    );
+    assert.equal(
+      database.prepare("SELECT strict FROM pragma_table_list WHERE name = 'waitlist_offers'").get().strict,
+      1,
+    );
+    assert.deepEqual(
+      database.prepare('PRAGMA table_info(bookings)').all().slice(-5).map(({ name }) => name),
+      ['created_at', 'expires_at', 'event_starts_at', 'refund_amount_kobo', 'refunded_at'],
+    );
     assert.equal(
       database.prepare(
         "SELECT strict FROM pragma_table_list WHERE name = 'users'",
@@ -269,7 +289,8 @@ test('migration preserves all Build 5 events, tiers, bookings and inventory', as
   try {
     assert.deepEqual(repository.getEvent(before.event.id), before.event);
     assert.deepEqual(repository.getBooking(before.booking.reference), before.booking);
-    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.equal(repository.getBooking(before.booking.reference).expiresAt, undefined);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM events').get().count, 1);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM ticket_tiers').get().count, 1);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM bookings').get().count, 1);
@@ -288,13 +309,13 @@ test('migration preserves all Build 5 events, tiers, bookings and inventory', as
   }
 });
 
-test('an existing version 1 database migrates to version 2 without changing its data', async (t) => {
+test('an existing version 1 database migrates to version 5 without changing its data', async (t) => {
   const dbPath = await createDatabasePath(t);
   const before = await seedVersionOneData(dbPath);
   const repository = new SQLiteRepository({ dbPath });
   const database = new DatabaseSync(dbPath);
   try {
-    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 5);
     assert.deepEqual(repository.getEvent(before.event.id), before.event);
     assert.deepEqual(repository.getBooking(before.booking.reference), before.booking);
     assert.deepEqual(repository.findUserById(before.user.id), {
@@ -483,7 +504,7 @@ test('reopening a migrated version 1 database preserves schema and ownership dat
   const reopenedRepository = new SQLiteRepository({ dbPath });
   const reopenedDatabase = new DatabaseSync(dbPath);
   try {
-    assert.equal(reopenedDatabase.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(reopenedDatabase.prepare('PRAGMA user_version').get().user_version, 5);
     assert.equal(
       reopenedDatabase.prepare('SELECT owner_id FROM events WHERE id = ?')
         .get(before.event.id).owner_id,
@@ -549,7 +570,7 @@ test('unknown or future SQLite schema versions are rejected before initializatio
     () => new SQLiteRepository({ dbPath }),
     {
       name: 'Error',
-      message: 'Unsupported SQLite schema version 42; expected a version from 0 to 2.',
+      message: 'Unsupported SQLite schema version 42; expected a version from 0 to 5.',
     },
   );
   const verificationDatabase = new DatabaseSync(dbPath);

@@ -160,6 +160,15 @@ Each Build is one sprint. The "Build" column says which build finishes the story
 - **Given** A does not accept in time
   **When** the offer expires
   **Then** the seat passes to B.
+- **Given** an attendee views an event with a sold-out tier
+  **When** they select a quantity and join the waitlist
+  **Then** the page reports whether they joined or received an immediate offer, and handles authentication, duplicate-entry and validation errors clearly.
+- **Given** an attendee has active offers
+  **When** they view their waitlist offers
+  **Then** each offer shows its event, ticket tier, quantity, active status and a countdown; accepting creates a pending booking in the existing checkout flow.
+- **Given** an offer countdown reaches zero in the browser
+  **When** the attendee tries to accept
+  **Then** the backend enforces the deadline, and merely listing offers does not mutate offer or inventory state.
 
 ### S15: Check-in
 

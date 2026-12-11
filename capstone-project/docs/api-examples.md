@@ -120,16 +120,45 @@ curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/bookings/
 
 The response contains the booking with `status: "paid"`.
 
-## Cancel an unpaid booking
+## Preview a cancellation refund
 
-Only pending bookings can be cancelled in this build. Cancellation releases the booking's inventory. Paid-booking cancellation and refunds are later-build work. Use a second booking here; the booking paid in the previous example is no longer pending.
+The attendee can preview the refund for their own pending or paid booking. A pending booking previews as zero; a paid booking follows the UTC time-to-event policy. The preview is read-only and requires an authenticated session.
+
+```powershell
+curl.exe --% -i -b auth-cookies.txt "http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/refund-preview"
+```
+
+## Cancel a booking
+
+Cancellation requires the attendee's CSRF token. Pending bookings are cancelled without a refund. Paid bookings are marked refunded, preserve the original total, record `refundAmountKobo` and `refundedAt`, and release the booking inventory in one transaction. The refund is simulated; no real payment is processed.
 
 ```powershell
 curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/events/<EVENT_ID>/bookings" -H "Content-Type: application/json" -H "X-CSRF-Token: <ATTENDEE_CSRF_TOKEN>" -d "{\"tierId\":\"<TIER_ID>\",\"quantity\":1}"
 curl.exe --% -i -b auth-cookies.txt -X DELETE "http://localhost:3000/api/bookings/<PENDING_BOOKING_REFERENCE>" -H "X-CSRF-Token: <ATTENDEE_CSRF_TOKEN>"
 ```
 
-The response contains the booking with `status: "cancelled"`. A repeated cancellation or payment attempt after cancellation returns `409` with `INVALID_STATE`.
+The response contains the updated booking. Pending cancellation returns `status: "cancelled"`; paid cancellation returns `status: "refunded"` and its refund fields. A repeated cancellation returns `409` with `INVALID_STATE`.
+
+## Join a waitlist
+
+An authenticated attendee can queue for a quantity of 1–10 tickets. Queue position is per event and tier. If inventory is available, the earliest compatible waiting entries receive 15-minute offers immediately. Active offers count against tier inventory, so direct bookings cannot take held seats.
+
+```powershell
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/waitlist" -H "Content-Type: application/json" -H "X-CSRF-Token: <ATTENDEE_CSRF_TOKEN>" -d "{\"eventId\":\"<EVENT_ID>\",\"tierId\":\"<TIER_ID>\",\"quantity\":2}"
+```
+
+The response contains the queue entry (`position`, `queuedAt`, `quantity`, and status) and includes an offer when one was created immediately. Requested quantity cannot exceed the tier's total capacity; larger requests return `400 VALIDATION`. A second active entry for the same attendee, event and tier returns `409 DUPLICATE_WAITLIST_ENTRY`.
+
+## View and accept waitlist offers
+
+The attendee can list only their own active offers. Listing is read-only; offer expiry is handled by the scheduled expiry processor. Acceptance requires CSRF and creates a normal pending booking without counting the held seats twice. Acceptance at or after the offer deadline returns `409 INVALID_STATE` without changing state; the expiry processor releases the expired hold and offers available seats onward.
+
+In the browser, Explore prefers published backend events when available, and their sold-out tiers expose the authenticated waitlist form. Active offers appear on event details with a local countdown and server-authoritative acceptance. Accepting an offer opens the existing checkout screen and uses the backend mock-payment endpoint. Sample events remain available for the Build 6 mock checkout; they are not connected to backend waitlists.
+
+```powershell
+curl.exe --% -i -b auth-cookies.txt "http://localhost:3000/api/waitlist/offers"
+curl.exe --% -i -b auth-cookies.txt -X POST "http://localhost:3000/api/waitlist/offers/<OFFER_ID>/accept" -H "X-CSRF-Token: <ATTENDEE_CSRF_TOKEN>"
+```
 
 ## Example errors
 

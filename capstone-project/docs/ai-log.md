@@ -312,3 +312,125 @@ All eight issues above were fixed. After the fixes: 16 of 16 unit tests and 64 o
 - Focused CSRF and authenticated API tests: 26 passed, 0 failed.
 - `npm test`: 151 tests passed, 0 failed.
 - `git diff --check`: passed.
+
+## Build 7: frontend authentication and final verification
+
+### What was added
+
+- Connected the login and registration forms to the backend authentication API. The browser API stores the CSRF token in memory, sends it with authenticated mutations, and clears it after an authentication failure.
+- Added shared page-layout session restoration through `/api/auth/me`. On page load, the layout restores the signed-in user, updates account navigation, and supports logout; a missing or expired session returns the page to its signed-out state.
+- Kept authentication credentials and the session ID out of browser storage: the opaque session is carried by the server-managed cookie. The implementation uses database-backed opaque sessions rather than signed tokens.
+
+### Problems and corrections
+
+- Earlier Build 7 entries recorded authentication services and endpoints before the final browser integration was completed. The final browser work added the missing form wiring and session restoration without changing the backend's ownership or CSRF checks.
+- No additional issue was recorded for this final integration step.
+
+### Student review and delivery
+
+- The student requested the staged Build 7 work and reviewed the authentication, authorization, ownership and CSRF behavior. The student performed the Build 7 commit and push.
+
+### Verification
+
+- Final Build 7 verification: `npm test` passed, 162 tests, 0 failed.
+- `git diff --check`: passed.
+
+## Build 8: backend expiry foundation and transaction fixes
+
+### What was added
+
+- Added an injectable clock and a five-minute backend hold for unpaid bookings. Booking creation saves its creation and expiry timestamps along with the event-start snapshot.
+- Added expiry processing that changes due pending bookings to expired and releases their inventory transactionally. Payment and cancellation independently enforce the same expiry boundary. Legacy bookings with NULL expiry timestamps remain unaffected.
+- Made in-memory transaction rollback restore mutated records and inventory, including original object identity and array order. Added rollback restoration for cached SQLite booking objects. Expiry processing now reports an individual failure, continues with later bookings, and leaves failed work eligible for retry.
+
+### AI-assisted review, student decisions and corrections
+
+- In a strict review, AI identified rollback-safety and expiry-worker resilience risks. The student asked for both fixes and regression tests before moving on.
+- A follow-up AI review found an in-memory rollback edge case when transaction code reordered, inserted or removed array entries. The student requested that this identity issue be fixed; rollback now restores original array contents and nested object references.
+- Subsequent read-only review checked retained object identities, nested transactions, SQLite cache rollback, retry behavior, failure tests, and payment, cancellation, expiry and mock-checkout regressions.
+- The student approved the refund rules and the additional safeguards, then directed that expiry be implemented and reviewed before refunds. Waitlist work was explicitly deferred.
+
+### Verification
+
+- Added deterministic expiry tests for the exact deadline, payment and cancellation boundaries, exactly-once inventory release, rollback after inventory release, retry, and continued processing after one failure.
+- Expiry, repository, migration, API and Build 6 mock-checkout tests were included in the requested verification. The latest full-suite count is recorded under the refund and review corrections below.
+
+## Build 8: refunds and preview
+
+### What was added
+
+- Added the approved time-to-event refund policy using integer kobo: 100% at least seven full days before the event, 50% from two through less than seven days, and 0% under two days. Half refunds round down. Paid cancellation records a refund and transitions to `refunded`; pending cancellation keeps its existing no-refund behavior.
+- Added an authenticated refund-preview endpoint with booking ownership enforcement. Existing DELETE cancellation still requires authentication and CSRF protection. Refund amount, timestamp, state transition and inventory release are committed in the repository transaction, with the original booking total preserved.
+- Added SQLite schema version 4 for the saved event-start timestamp and refund fields while preserving existing booking and inventory data. In-memory and SQLite behavior are covered by shared deterministic tests.
+
+### AI-assisted review, student decisions and corrections
+
+- The student requested a strict review of the refund implementation. AI found that timezone-less event date-times could be interpreted in the server's local timezone, and that an expired pending booking could receive a misleading preview before the expiry worker ran.
+- The student directed fixes for both findings. Event date-times now require `Z` or a valid offset; refund calculation rejects ambiguous legacy date-times rather than silently assigning a timezone. Preview returns `INVALID_STATE` at or after a pending booking's deadline and remains read-only.
+- An initial sandboxed test-run attempt failed with `spawn EPERM`; tests were rerun successfully with the required execution permission. The first timezone-independence test fixture expected a half refund while its timestamp was more than seven days away; the fixture was corrected to just under seven days and passed afterward.
+- The student explicitly deferred timed waitlist offers. They are not implemented or complete in this work.
+
+### Verification
+
+- Focused refund, event-validation and expiry tests: 50 passed, 0 failed.
+- Latest full `npm test`: 197 passed, 0 failed.
+- `git diff --check`: passed.
+
+## Build 8: timed waitlist offers
+
+### What was added
+
+- Added attendee waitlist joining with one active entry per event/tier, requested quantity, queue timestamp and monotonic position. Offer allocation scans FIFO entries and skips quantities that do not fit while continuing to later compatible entries.
+- Added 15-minute offers that hold inventory in the existing tier sold count. Accepting an unexpired offer creates a normal five-minute pending booking without reserving those seats a second time. At or after the offer deadline, expiry releases the hold and advances available inventory to the next compatible entries.
+- Connected offer creation to booking cancellation, refund and backend booking expiry transactions. Added an independently callable expiry processor and scheduled it alongside booking expiry in the development server.
+- Added matching in-memory and SQLite repository operations. Migration 5 stores queue entries, positions, offer lifecycle, timestamps and booking links. Added authenticated join, active-offer listing and acceptance endpoints with attendee role checks, ownership checks and CSRF protection for mutations.
+- Updated architecture and API examples. No browser waitlist interface or debugging-exercise write-up was added in this backend work.
+
+### AI assistance, student decisions and corrections
+
+- The student directed implementation of the previously approved FIFO, quantity-compatibility and 15-minute hold rules, and requested backend endpoints, persistence, expiry processing and tests. The student explicitly asked to report a conflict rather than silently change an approved rule; no conflict with existing booking or refund rules was found.
+- AI used the existing synchronous repository transactions, booking lifecycle and authentication/CSRF patterns. Review and tests drove updates to schema-version expectations and expiry-boundary assertions before the focused suite passed.
+- The implementation preserves held tickets in the existing `sold` count and transfers them into a booking without a second reserve or a release/re-reserve sequence. Existing refund, booking-expiry, payment, cancellation and Build 6 mock-checkout code paths were included in final regression testing.
+- No personal learning reflection was supplied, so none has been added.
+
+### Verification
+
+- Focused waitlist, API and SQLite migration tests: 37 passed, 0 failed.
+- Latest full `npm test`: 216 passed, 0 failed.
+- `git diff --check`: passed.
+
+## Build 8 waitlist review corrections
+
+### AI-assisted review and student-directed fixes
+
+- In an independent read-only review, AI identified that active-offer listing invoked expiry processing and that waitlist joining did not reject a quantity larger than the tier's total capacity. The student directed these two fixes and specified that listing must not release inventory or allocate offers.
+- Removed expiry processing from active-offer listing. Expired acceptance still returns `INVALID_STATE` without mutation; the scheduled expiry processor remains responsible for releasing the hold and advancing the queue. Added in-memory, SQLite and HTTP API regressions that verify listing leaves the expired offer, held inventory and other attendees' offers unchanged until the processor runs.
+- Waitlist joining now returns the same `VALIDATION` error in both repository implementations when quantity exceeds tier capacity. Added tests for impossible quantities and successful valid-quantity joins, including the API error response.
+- Updated the API examples and architecture lifecycle description to document the read-only listing, expiry processor responsibility and capacity limit. The student reviewed the changes and requested focused and full-suite verification.
+
+### Verification
+
+- Focused waitlist, API and SQLite migration tests: 41 passed, 0 failed.
+- Full `npm test`: 220 passed, 0 failed.
+- `git diff --check`: passed.
+
+## Build 8: frontend timed waitlist experience
+
+### What was added
+
+- Updated the browser API client to prefer published backend events in Explore, retaining the existing sample event and mock checkout path when live events are unavailable. Live sold-out ticket tiers show a quantity-limited waitlist form with authentication, duplicate, validation and success feedback.
+- Added an attendee active-offers section on event details. It displays event and ticket-tier names, quantity, active status and a local expiry countdown. The countdown is informational; accept requests still go to the backend, and offer listing does not process expiry.
+- Accepted offers are mapped into the existing checkout view and paid through the authenticated backend mock-payment route. Existing sample-event mock checkout remains on its original local path.
+- Added responsive Gatherly-styled UI and an authenticated API integration test for event loading, joining, listing, accepting and paying. Updated the API examples, architecture notes and S12 user story.
+
+### AI assistance, student decisions and corrections
+
+- The student requested a frontend waitlist experience, API integration, responsive presentation, meaningful tests and documentation while preserving Build 6 checkout and Build 7 authentication.
+- Inspection found that sample events use local IDs and mock checkout, while waitlists require persisted backend event IDs. The implementation leaves sample events available for the existing mock flow and uses published backend events for live waitlist and booking actions. It does not seed or rewrite sample events into the backend.
+- The frontend countdown is display-only. The backend remains authoritative for offer acceptance and pending booking payment deadlines. No personal learning reflection was supplied.
+
+### Verification
+
+- Focused frontend, waitlist API, mock-checkout and event-search tests: 31 passed, 0 failed.
+- Full `npm test`: 221 passed, 0 failed.
+- `git diff --check`: passed.

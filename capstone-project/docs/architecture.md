@@ -29,7 +29,7 @@ Booking creation, payment, and cancellation run within repository transactions. 
 
 ### SQLite schema migrations
 
-The SQLite schema is versioned with `PRAGMA user_version`. Existing Build 5 databases are version 0. Before changing a version 0 database, startup validates the expected Build 5 tables, columns, strictness, keys, foreign keys, uniqueness and checks, and rejects unexpected views, triggers or explicit indexes. SQLite internal auto-indexes are excluded from this check. Fresh database table creation and migrations run together under `BEGIN IMMEDIATE`. Migration 1 creates a strict `users` table and adds nullable `events.owner_id` and `bookings.attendee_id` foreign keys plus lookup indexes. Migration 2 adds nullable user profile fields and a strict persistent `sessions` table with expiry/revocation data, a CSRF-token hash and lookup indexes. The version is committed with the schema changes so any failure rolls back the full initialization and can safely be retried. Unsupported or incompatible schemas fail startup rather than being silently reinterpreted.
+The SQLite schema is versioned with `PRAGMA user_version`. Existing Build 5 databases are version 0. Before changing a version 0 database, startup validates the expected Build 5 tables, columns, strictness, keys, foreign keys, uniqueness and checks, and rejects unexpected views, triggers or explicit indexes. SQLite internal auto-indexes are excluded from this check. Fresh database table creation and migrations run together under `BEGIN IMMEDIATE`. Migration 1 creates a strict `users` table and adds nullable `events.owner_id` and `bookings.attendee_id` foreign keys plus lookup indexes. Migration 2 adds nullable user profile fields and a strict persistent `sessions` table with expiry/revocation data, a CSRF-token hash and lookup indexes. Migration 5 adds persistent waitlist entries and timed offers; active queue uniqueness, FIFO positions, expiry indexes, offer states and booking links are constrained by SQLite. Existing databases migrate transactionally, so any failure rolls back the full initialization and can safely be retried. Unsupported or incompatible schemas fail startup rather than being silently reinterpreted.
 
 The SQLite and in-memory repositories expose matching user and session operations. Public user lookup and creation return only profile fields; password hashes are excluded. The internal `findUserCredentialsByEmail` lookup returns the stored password hash for future authentication-service use and must not be used for public responses. Session records are internal persistence data and store a hash rather than a raw CSRF token. Existing event and booking rows retain null ownership; migration never assigns legacy records to a user. Password hashing, token signing, authentication and authorization workflows, refunds, and frontend API integration are not part of this database foundation.
 
@@ -51,11 +51,8 @@ stateDiagram-v2
     pending --> paid: payment accepted
     pending --> cancelled: cancelBooking
     pending --> expired: expiry rule
+    paid --> refunded: cancel and record refund
 
-    note right of paid
-        Cancelling paid bookings is not supported in Build 3.
-        Attempt: INVALID_STATE; booking remains paid.
-    end note
     note right of cancelled
         Paying or cancelling again is rejected with INVALID_STATE.
         Booking remains cancelled.
@@ -64,8 +61,20 @@ stateDiagram-v2
         Paying or cancelling is rejected with INVALID_STATE.
         Booking remains expired.
     end note
+    note right of refunded
+        Refund amount and timestamp are recorded once.
+        Paying or cancelling again is rejected.
+    end note
 ```
 
 `src/domain/booking-state-machine.js` defines the states and allowed transitions. It performs state changes only after validating the current state, target state and writable status field. Rejected transitions throw `DomainError` with code `INVALID_STATE` and leave the booking unchanged.
 
-The `paid` and `expired` transitions describe domain state changes only; payment processing and expiry scheduling are not implemented here. Paid-booking cancellation and refund rules remain Build 8 work.
+Mock payment does not move real money. Paid-booking cancellation calculates and records a refund from the event start time and current UTC time, then releases inventory in the same repository transaction. Pending-booking cancellation continues to release its hold without a refund. The development server runs a scheduled worker for backend booking expiry.
+
+## Timed waitlist offers
+
+`src/services/waitlist-service.js` maintains FIFO entries for each event and tier. Each active entry has an attendee, requested quantity, queue timestamp and monotonic position. When inventory is released, the service scans waiting entries in that order; an entry that requests more seats than currently fit stays queued while the service checks later compatible entries. A 15-minute offer reserves inventory by increasing the tier's existing `sold` count, so ordinary direct booking cannot take offered seats.
+
+Accepting an offer before its deadline creates a normal pending booking and transfers the held inventory without reserving it again. At or after the deadline, acceptance fails without changing state; the scheduled expiry processor expires the offer, releases the hold and immediately offers available seats to the next compatible entries. Listing an attendee's active offers is read-only and does not trigger expiry processing. Queue updates, offer lifecycle changes and tier inventory use the same repository transaction as the triggering booking operation. The dev server schedules offer expiry alongside unpaid-booking expiry; both processors can also be called directly with an injected clock in tests. SQLite persists queue and offer records in schema version 5, while the in-memory repository snapshots those maps for rollback.
+
+The browser API client prefers published backend events in Explore and keeps the Build 6 sample-event mock path as a fallback. Sold-out live tiers can be joined by authenticated attendees. Their active offers are shown on event details, and acceptance turns the backend pending booking into the existing checkout view; payment is sent through the authenticated backend mock-payment route. The browser countdown is informational, and backend offer/payment deadlines remain authoritative. Sample events are not persisted backend events and therefore do not support waitlisting.

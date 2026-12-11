@@ -1,6 +1,6 @@
 import { initLayout } from '../components/layout.js';
 import { emptyState, errorState } from '../components/event-card.js';
-import { getEvent, createBooking, payBooking, expireBooking, ApiError, MOCK_PAYMENT_CARDS } from '../api.js';
+import { getEvent, createBooking, payBooking, expireBooking, getCurrentUser, listWaitlistOffers, joinWaitlist, acceptWaitlistOffer, ApiError, MOCK_PAYMENT_CARDS } from '../api.js';
 import { formatDayLong, formatTimeRange } from '../lib/dates.js';
 import { formatPrice, formatTotal, initials, pluralize } from '../lib/format.js';
 import { isTierSoldOut, isEventSoldOut, remaining, maxSelectable, setQuantity, summarize, MAX_TICKETS_PER_BOOKING } from '../lib/booking.js';
@@ -11,10 +11,16 @@ initLayout('explore');
 const root = $('#event-root');
 const eventId = new URLSearchParams(location.search).get('id');
 let checkoutTimer;
+let offerTimer;
 
 function stopCheckoutTimer() {
   if (checkoutTimer) clearInterval(checkoutTimer);
   checkoutTimer = undefined;
+}
+
+function stopOfferTimer() {
+  if (offerTimer) clearInterval(offerTimer);
+  offerTimer = undefined;
 }
 
 function formatCountdown(milliseconds) {
@@ -48,6 +54,7 @@ async function returnToEvent() {
 
 function renderExpiredCheckout(booking) {
   stopCheckoutTimer();
+  stopOfferTimer();
   mount(
     root,
     el(
@@ -65,6 +72,7 @@ function renderExpiredCheckout(booking) {
 
 function renderPaymentConfirmation(booking) {
   stopCheckoutTimer();
+  stopOfferTimer();
   mount(
     root,
     el(
@@ -98,6 +106,7 @@ async function expireCheckout(booking) {
 
 function renderCheckout(booking) {
   stopCheckoutTimer();
+  stopOfferTimer();
 
   const countdown = el('span', { class: 'checkout__countdown-value' });
   const feedback = el('p', { class: 'checkout__feedback', role: 'alert', 'aria-live': 'assertive' });
@@ -141,7 +150,8 @@ function renderCheckout(booking) {
       renderPaymentConfirmation(paid);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'CHECKOUT_EXPIRED') {
-        await expireCheckout(booking);
+        if (booking.backend) renderExpiredCheckout(booking);
+        else await expireCheckout(booking);
         return;
       }
       feedback.textContent = error instanceof ApiError
@@ -176,7 +186,7 @@ function renderCheckout(booking) {
   const updateCountdown = () => {
     const milliseconds = booking.expiresAt - Date.now();
     countdown.textContent = formatCountdown(milliseconds);
-    if (milliseconds <= 0 && !expirationStarted) {
+    if (!booking.backend && milliseconds <= 0 && !expirationStarted) {
       expirationStarted = true;
       void expireCheckout(booking);
     }
@@ -202,6 +212,100 @@ function fact(iconPath, label, value, sub) {
   return el('div', { class: 'fact' }, icon(iconPath), el('div', {}, el('dt', { text: label }), el('dd', {}, value, sub ? el('small', { text: sub }) : null)));
 }
 
+function waitlistErrorMessage(error) {
+  if (!(error instanceof ApiError)) return 'We could not complete that waitlist action. Please try again.';
+  if (error.code === 'INVALID_SESSION') return 'Your session has expired. Sign in again to join a waitlist.';
+  if (error.code === 'FORBIDDEN') return error.message || 'An attendee account is required for waitlist offers.';
+  if (error.code === 'DUPLICATE_WAITLIST_ENTRY') return 'You are already on this ticket tier’s waitlist.';
+  if (error.code === 'VALIDATION') return error.message;
+  if (error.code === 'INVALID_STATE' && /offer/i.test(error.message)) return 'This offer has expired or is no longer available. The server will process its expiry shortly.';
+  return error.message;
+}
+
+async function initializeWaitlistOffers(target) {
+  try {
+    const user = await getCurrentUser();
+    if (user.role === 'attendee') await refreshWaitlistOffers(target);
+    else mount(target,
+      el('h2', { id: 'waitlist-offers-title', text: 'Waitlist offers' }),
+      el('p', { class: 'waitlist-offers__empty', text: 'Waitlist offers are available to attendee accounts.' }),
+    );
+  } catch {
+    mount(target,
+      el('h2', { id: 'waitlist-offers-title', text: 'Waitlist offers' }),
+      el('p', { class: 'waitlist-offers__empty' },
+        'Sign in as an attendee to see your active offers. ',
+        el('a', { class: 'btn btn--dark btn--sm', href: '/pages/login.html', text: 'Sign in' }),
+      ),
+    );
+  }
+}
+
+async function refreshWaitlistOffers(target) {
+  stopOfferTimer();
+  mount(target,
+    el('div', { class: 'waitlist-offers__heading' },
+      el('div', {}, el('h2', { id: 'waitlist-offers-title', text: 'Your active waitlist offers' }), el('p', { text: 'Offer deadlines are enforced by the server.' })),
+      el('button', { class: 'btn btn--ghost btn--sm', type: 'button', text: 'Refresh', onclick: () => void refreshWaitlistOffers(target) }),
+    ),
+    el('p', { class: 'waitlist-offers__empty', text: 'Loading offers…', role: 'status' }),
+  );
+  try {
+    const offers = await listWaitlistOffers();
+    const heading = () => el('div', { class: 'waitlist-offers__heading' },
+      el('div', {}, el('h2', { id: 'waitlist-offers-title', text: 'Your active waitlist offers' }), el('p', { text: 'Offer deadlines are enforced by the server.' })),
+      el('button', { class: 'btn btn--ghost btn--sm', type: 'button', text: 'Refresh', onclick: () => void refreshWaitlistOffers(target) }),
+    );
+    if (!offers.length) {
+      mount(target, heading(), el('p', { class: 'waitlist-offers__empty', text: 'You have no active offers right now.', role: 'status' }));
+      return;
+    }
+    const feedback = el('p', { class: 'waitlist-offers__feedback', role: 'status', 'aria-live': 'polite' });
+    const cards = offers.map((offer) => {
+      const countdown = el('time', { class: 'waitlist-offers__countdown', datetime: offer.expiresAt });
+      const update = () => {
+        const milliseconds = Date.parse(offer.expiresAt) - Date.now();
+        countdown.textContent = milliseconds <= 0 ? 'Deadline passed; waiting for server expiry' : formatCountdown(milliseconds);
+      };
+      update();
+      const card = el('article', { class: 'waitlist-offer' },
+        el('div', { class: 'waitlist-offer__body' },
+          el('h3', { text: offer.eventTitle }),
+          el('p', { text: `${offer.tierName} · ${pluralize(offer.quantity, 'ticket')}` }),
+          el('p', {}, 'Status: ', el('strong', { text: 'Active' })),
+          el('p', {}, 'Accept by ', countdown),
+        ),
+        el('button', {
+          class: 'btn btn--primary btn--sm', type: 'button', text: 'Accept offer',
+          onclick: async (click) => {
+            click.currentTarget.disabled = true;
+            feedback.textContent = '';
+            try {
+              const booking = await acceptWaitlistOffer(offer);
+              renderCheckout(booking);
+            } catch (error) {
+              const message = waitlistErrorMessage(error);
+              await refreshWaitlistOffers(target);
+              target.append(el('p', { class: 'waitlist-offers__feedback', role: 'status', 'aria-live': 'polite', text: message }));
+            }
+          },
+        }),
+      );
+      return { card, update };
+    });
+    mount(target, heading(), el('div', { class: 'waitlist-offers__list' }, cards.map(({ card }) => card)), feedback);
+    offerTimer = setInterval(() => cards.forEach(({ update }) => update()), 1000);
+  } catch (error) {
+    mount(target,
+      el('div', { class: 'waitlist-offers__heading' },
+        el('div', {}, el('h2', { id: 'waitlist-offers-title', text: 'Your active waitlist offers' }), el('p', { text: 'Offer deadlines are enforced by the server.' })),
+        el('button', { class: 'btn btn--ghost btn--sm', type: 'button', text: 'Retry', onclick: () => void refreshWaitlistOffers(target) }),
+      ),
+      el('p', { class: 'waitlist-offers__empty', role: 'status', text: waitlistErrorMessage(error) }),
+    );
+  }
+}
+
 function renderEvent(event) {
   document.title = `${event.title} | Gatherly`;
   const start = new Date(event.startsAt);
@@ -221,6 +325,8 @@ function renderEvent(event) {
       const out = isTierSoldOut(tier);
       const left = remaining(tier);
       const max = maxSelectable(tier, selection);
+      const otherTierSelected = event.backend && Object.entries(selection)
+        .some(([selectedTierId, selectedQuantity]) => selectedTierId !== tier.id && selectedQuantity > 0);
       const nameId = `tier-${tier.id}-name`;
       const change = (next) => {
         selection = setQuantity(selection, tier, next);
@@ -243,13 +349,51 @@ function renderEvent(event) {
             ? el('span', { class: 'badge badge--danger', text: 'Sold out' })
             : el('span', { class: `tier__stock${left <= 10 ? ' tier__stock--low' : ''}`, text: left <= 10 ? `Only ${left} left` : `${left} available` }),
           out
-            ? null
+            ? el(
+                'div',
+                { class: 'waitlist-join' },
+                el('label', { for: `waitlist-quantity-${tier.id}`, text: 'Join waitlist for' }),
+                el('div', { class: 'waitlist-join__controls' },
+                  el('input', {
+                    class: 'input waitlist-join__quantity',
+                    id: `waitlist-quantity-${tier.id}`,
+                    type: 'number', min: '1', max: String(Math.min(MAX_TICKETS_PER_BOOKING, tier.capacity)), value: '1',
+                    'aria-label': `Quantity for ${tier.name} waitlist`,
+                  }),
+                  el('button', {
+                    class: 'btn btn--dark btn--sm', type: 'button', text: 'Join waitlist',
+                    onclick: async (click) => {
+                      const button = click.currentTarget;
+                      const feedback = $(`#waitlist-feedback-${tier.id}`, panel);
+                      feedback.textContent = '';
+                      button.disabled = true;
+                      try {
+                        const user = await getCurrentUser();
+                        if (user.role !== 'attendee') throw new ApiError('FORBIDDEN', 'An attendee account is required to join a waitlist.');
+                        if (!event.backend) throw new ApiError('NOT_FOUND', 'This sample event is not connected to the live waitlist. Choose a published Gatherly event.');
+                        const quantity = Number($(`#waitlist-quantity-${tier.id}`, panel).value);
+                        const result = await joinWaitlist({ eventId: event.id, tierId: tier.id, quantity });
+                        feedback.textContent = result.offer
+                          ? 'An offer is ready for you. Review it in your active offers below.'
+                          : 'You joined the waitlist. We will show an offer here if tickets become available.';
+                        announce('You joined the ticket waitlist.');
+                        await refreshWaitlistOffers(offersPanel);
+                      } catch (error) {
+                        feedback.textContent = waitlistErrorMessage(error);
+                      } finally {
+                        button.disabled = false;
+                      }
+                    },
+                  }),
+                ),
+                el('p', { class: 'waitlist-join__feedback', id: `waitlist-feedback-${tier.id}`, role: 'status', 'aria-live': 'polite' }),
+              )
             : el(
                 'div',
                 { class: 'stepper', role: 'group', 'aria-labelledby': nameId },
                 el('button', { type: 'button', 'aria-label': `Remove one ${tier.name} ticket`, dataset: { tier: tier.id, action: 'dec' }, disabled: qty === 0, onclick: () => change(qty - 1), text: '−' }),
                 el('output', { 'aria-live': 'off', text: String(qty) }),
-                el('button', { type: 'button', 'aria-label': `Add one ${tier.name} ticket`, dataset: { tier: tier.id, action: 'inc' }, disabled: qty >= max, onclick: () => change(qty + 1), text: '+' }),
+                el('button', { type: 'button', 'aria-label': `Add one ${tier.name} ticket`, dataset: { tier: tier.id, action: 'inc' }, disabled: qty >= max || otherTierSelected, onclick: () => change(qty + 1), text: '+' }),
               ),
         ),
       );
@@ -324,6 +468,10 @@ function renderEvent(event) {
       ),
     ),
   );
+
+  const offersPanel = el('section', { class: 'waitlist-offers', 'aria-labelledby': 'waitlist-offers-title' });
+  main.append(offersPanel);
+  void initializeWaitlistOffers(offersPanel);
 
   const banner = el(
     'div',

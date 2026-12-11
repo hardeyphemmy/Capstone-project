@@ -7,7 +7,7 @@ import { normalizeSessionTimestamp, prepareNewSession } from '../domain/session.
 import { normalizeUserEmail, prepareNewUser, toPublicUser } from '../domain/user.js';
 
 const ASYNC_FUNCTION_PROTOTYPE = Object.getPrototypeOf(async function () {});
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 5;
 const BUILD_5_TABLE_NAMES = ['bookings', 'events', 'ticket_tiers'];
 const BUILD_5_COLUMNS = {
   events: [
@@ -74,6 +74,11 @@ function bookingFromRow(row) {
     unitPriceKobo: row.unit_price_kobo,
     totalPriceKobo: row.total_price_kobo,
     status: row.status,
+    ...(row.created_at == null ? {} : { createdAt: row.created_at }),
+    ...(row.expires_at == null ? {} : { expiresAt: row.expires_at }),
+    ...(row.event_starts_at == null ? {} : { eventStartsAt: row.event_starts_at }),
+    ...(row.refund_amount_kobo == null ? {} : { refundAmountKobo: row.refund_amount_kobo }),
+    ...(row.refunded_at == null ? {} : { refundedAt: row.refunded_at }),
   };
 }
 
@@ -123,8 +128,10 @@ class SqliteBookingReferenceLookup {
       this.#database.prepare(`
         INSERT INTO bookings (
           id, reference, event_id, tier_id, quantity,
-          unit_price_kobo, total_price_kobo, status, attendee_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          unit_price_kobo, total_price_kobo, status, attendee_id,
+          created_at, expires_at, event_starts_at,
+          refund_amount_kobo, refunded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         booking.id,
         booking.reference,
@@ -135,6 +142,11 @@ class SqliteBookingReferenceLookup {
         booking.totalPriceKobo,
         booking.status,
         booking.attendeeId ?? null,
+        booking.createdAt ?? null,
+        booking.expiresAt ?? null,
+        booking.eventStartsAt ?? null,
+        booking.refundAmountKobo ?? null,
+        booking.refundedAt ?? null,
       );
     } catch (error) {
       if (isUniqueConstraint(error)) {
@@ -153,6 +165,23 @@ class SqliteBookingReferenceLookup {
 
   clearCache() {
     this.#bookings.clear();
+  }
+
+  snapshotCache() {
+    return [...this.#bookings.entries()].map(([reference, booking]) => (
+      [reference, booking, { ...booking }]
+    ));
+  }
+
+  restoreCache(snapshot) {
+    this.#bookings.clear();
+    for (const [reference, booking, value] of snapshot) {
+      for (const key of Object.keys(booking)) {
+        if (!Object.hasOwn(value, key)) delete booking[key];
+      }
+      Object.assign(booking, value);
+      this.#bookings.set(reference, booking);
+    }
   }
 }
 
@@ -225,11 +254,26 @@ export class SQLiteRepository {
         this.#migrateToVersionOne();
       }
 
-      const versionAfterMigrationOne = this.#schemaVersion();
-      if (versionAfterMigrationOne === 1) this.#migrateToVersionTwo();
-      else if (versionAfterMigrationOne !== CURRENT_SCHEMA_VERSION) {
+      let migratedVersion = this.#schemaVersion();
+      if (migratedVersion === 1) {
+        this.#migrateToVersionTwo();
+        migratedVersion = 2;
+      }
+      if (migratedVersion === 2) {
+        this.#migrateToVersionThree();
+        migratedVersion = 3;
+      }
+      if (migratedVersion === 3) {
+        this.#migrateToVersionFour();
+        migratedVersion = 4;
+      }
+      if (migratedVersion === 4) {
+        this.#migrateToVersionFive();
+        migratedVersion = 5;
+      }
+      if (migratedVersion !== CURRENT_SCHEMA_VERSION) {
         throw new Error(
-          `SQLite migration stopped at unexpected schema version ${versionAfterMigrationOne}.`,
+          `SQLite migration stopped at unexpected schema version ${migratedVersion}.`,
         );
       }
       this.#database.exec('COMMIT;');
@@ -468,6 +512,112 @@ export class SQLiteRepository {
     `);
   }
 
+  #migrateToVersionThree() {
+    this.#database.exec(`
+      ALTER TABLE bookings ADD COLUMN created_at TEXT;
+      ALTER TABLE bookings ADD COLUMN expires_at TEXT;
+      CREATE INDEX bookings_expiry_idx ON bookings(status, expires_at);
+      PRAGMA user_version = 3;
+    `);
+  }
+
+  #migrateToVersionFour() {
+    this.#database.exec(`
+      CREATE TABLE bookings_v4 (
+        reference TEXT PRIMARY KEY NOT NULL,
+        id TEXT NOT NULL UNIQUE,
+        event_id TEXT NOT NULL,
+        tier_id TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 10),
+        unit_price_kobo INTEGER NOT NULL CHECK (unit_price_kobo >= 0),
+        total_price_kobo INTEGER NOT NULL CHECK (total_price_kobo >= 0),
+        status TEXT NOT NULL CHECK (
+          status IN ('pending', 'paid', 'cancelled', 'expired', 'refunded')
+        ),
+        attendee_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
+        created_at TEXT,
+        expires_at TEXT,
+        event_starts_at TEXT,
+        refund_amount_kobo INTEGER CHECK (
+          refund_amount_kobo IS NULL
+          OR (refund_amount_kobo >= 0 AND refund_amount_kobo <= total_price_kobo)
+        ),
+        refunded_at TEXT,
+        CHECK (
+          (status = 'refunded' AND refund_amount_kobo IS NOT NULL AND refunded_at IS NOT NULL)
+          OR (status != 'refunded' AND refund_amount_kobo IS NULL AND refunded_at IS NULL)
+        ),
+        FOREIGN KEY (event_id, tier_id)
+          REFERENCES ticket_tiers(event_id, tier_id)
+      ) STRICT;
+
+      INSERT INTO bookings_v4 (
+        id, reference, event_id, tier_id, quantity,
+        unit_price_kobo, total_price_kobo, status, attendee_id,
+        created_at, expires_at
+      )
+      SELECT id, reference, event_id, tier_id, quantity,
+        unit_price_kobo, total_price_kobo, status, attendee_id,
+        created_at, expires_at
+      FROM bookings;
+
+      DROP TABLE bookings;
+      ALTER TABLE bookings_v4 RENAME TO bookings;
+      CREATE INDEX bookings_attendee_id_idx ON bookings(attendee_id);
+      CREATE INDEX bookings_expiry_idx ON bookings(status, expires_at);
+      PRAGMA user_version = 4;
+    `);
+  }
+
+  #migrateToVersionFive() {
+    this.#database.exec(`
+      CREATE TABLE waitlist_entries (
+        id TEXT PRIMARY KEY NOT NULL,
+        event_id TEXT NOT NULL,
+        tier_id TEXT NOT NULL,
+        attendee_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 10),
+        position INTEGER NOT NULL CHECK (position >= 1),
+        queued_at TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('waiting', 'offered', 'fulfilled', 'expired')),
+        UNIQUE (event_id, tier_id, position),
+        FOREIGN KEY (event_id, tier_id)
+          REFERENCES ticket_tiers(event_id, tier_id)
+      ) STRICT;
+
+      CREATE UNIQUE INDEX waitlist_active_attendee_idx
+        ON waitlist_entries(event_id, tier_id, attendee_id)
+        WHERE status IN ('waiting', 'offered');
+      CREATE INDEX waitlist_fifo_idx
+        ON waitlist_entries(event_id, tier_id, status, position, queued_at);
+
+      CREATE TABLE waitlist_offers (
+        id TEXT PRIMARY KEY NOT NULL,
+        waitlist_entry_id TEXT NOT NULL UNIQUE REFERENCES waitlist_entries(id) ON DELETE RESTRICT,
+        attendee_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        event_id TEXT NOT NULL,
+        tier_id TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 10),
+        offered_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'accepted', 'expired')),
+        accepted_at TEXT,
+        booking_reference TEXT UNIQUE REFERENCES bookings(reference) ON DELETE RESTRICT,
+        CHECK (julianday(offered_at) IS NOT NULL AND julianday(expires_at) IS NOT NULL
+          AND julianday(expires_at) > julianday(offered_at)),
+        CHECK (
+          (status = 'accepted' AND accepted_at IS NOT NULL AND booking_reference IS NOT NULL)
+          OR (status != 'accepted' AND accepted_at IS NULL AND booking_reference IS NULL)
+        ),
+        FOREIGN KEY (event_id, tier_id)
+          REFERENCES ticket_tiers(event_id, tier_id)
+      ) STRICT;
+      CREATE INDEX waitlist_offers_attendee_idx ON waitlist_offers(attendee_id, status, expires_at);
+      CREATE INDEX waitlist_offers_expiry_idx ON waitlist_offers(status, expires_at);
+      PRAGMA user_version = 5;
+    `);
+  }
+
   createUser(input) {
     const user = prepareNewUser(input);
     const id = randomUUID();
@@ -610,6 +760,7 @@ export class SQLiteRepository {
       throw new TypeError('SQLiteRepository.transaction accepts synchronous callbacks only.');
     }
 
+    const cacheSnapshot = this.#bookingLookup.snapshotCache();
     const outermost = this.#transactionDepth === 0;
     const savepoint = `repository_${this.#transactionDepth}`;
     this.#database.exec(outermost ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${savepoint}`);
@@ -633,7 +784,7 @@ export class SQLiteRepository {
       } catch (rollbackError) {
         throw new AggregateError([error, rollbackError], 'SQLite transaction and rollback failed.');
       } finally {
-        this.#bookingLookup.clearCache();
+        this.#bookingLookup.restoreCache(cacheSnapshot);
       }
       throw error;
     } finally {
@@ -731,6 +882,16 @@ export class SQLiteRepository {
     `).all(attendeeId).map(({ reference }) => this.#bookingLookup.get(reference));
   }
 
+  listExpiredPendingBookings(now) {
+    return this.#database.prepare(`
+      SELECT reference FROM bookings
+      WHERE status = 'pending' AND expires_at IS NOT NULL
+        AND julianday(expires_at) <= julianday(?)
+      ORDER BY expires_at, rowid
+    `).all(new Date(now).toISOString())
+      .map(({ reference }) => this.#bookingLookup.get(reference));
+  }
+
   getBookingReferenceLookup() {
     return this.#bookingLookup;
   }
@@ -745,7 +906,12 @@ export class SQLiteRepository {
         unit_price_kobo = ?,
         total_price_kobo = ?,
         status = ?,
-        attendee_id = ?
+        attendee_id = ?,
+        created_at = ?,
+        expires_at = ?,
+        event_starts_at = ?,
+        refund_amount_kobo = ?,
+        refunded_at = ?
       WHERE reference = ?
     `).run(
       booking.id,
@@ -756,6 +922,11 @@ export class SQLiteRepository {
       booking.totalPriceKobo,
       booking.status,
       booking.attendeeId ?? null,
+      booking.createdAt ?? null,
+      booking.expiresAt ?? null,
+      booking.eventStartsAt ?? null,
+      booking.refundAmountKobo ?? null,
+      booking.refundedAt ?? null,
       booking.reference,
     );
     if (result.changes !== 1) {
@@ -788,6 +959,118 @@ export class SQLiteRepository {
     }
     tier.sold -= quantity;
     return tier.capacity - tier.sold;
+  }
+
+  nextWaitlistPosition(eventId, tierId) {
+    return this.#database.prepare(`
+      SELECT COALESCE(MAX(position), 0) + 1 AS position
+      FROM waitlist_entries WHERE event_id = ? AND tier_id = ?
+    `).get(eventId, tierId).position;
+  }
+
+  addWaitlistEntry(entry) {
+    try {
+      this.#database.prepare(`
+        INSERT INTO waitlist_entries (
+          id, event_id, tier_id, attendee_id, quantity, position, queued_at, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        entry.id, entry.eventId, entry.tierId, entry.attendeeId, entry.quantity,
+        entry.position, entry.queuedAt, entry.status,
+      );
+    } catch (error) {
+      if (isUniqueConstraint(error)) {
+        throw new DomainError('DUPLICATE_WAITLIST_ENTRY', 'You already have an active waitlist entry for this ticket tier.');
+      }
+      throw error;
+    }
+    return entry;
+  }
+
+  getWaitlistEntry(id) {
+    const row = this.#database.prepare('SELECT * FROM waitlist_entries WHERE id = ?').get(id);
+    return row ? this.#waitlistEntryFromRow(row) : undefined;
+  }
+
+  listWaitlistEntries(eventId, tierId, status = undefined) {
+    const rows = status === undefined
+      ? this.#database.prepare(`SELECT * FROM waitlist_entries
+          WHERE event_id = ? AND tier_id = ? ORDER BY position, queued_at, id`).all(eventId, tierId)
+      : this.#database.prepare(`SELECT * FROM waitlist_entries
+          WHERE event_id = ? AND tier_id = ? AND status = ? ORDER BY position, queued_at, id`)
+        .all(eventId, tierId, status);
+    return rows.map((row) => this.#waitlistEntryFromRow(row));
+  }
+
+  #waitlistEntryFromRow(row) {
+    return {
+      id: row.id, eventId: row.event_id, tierId: row.tier_id,
+      attendeeId: row.attendee_id, quantity: row.quantity, position: row.position,
+      queuedAt: row.queued_at, status: row.status,
+    };
+  }
+
+  saveWaitlistEntry(entry) {
+    const result = this.#database.prepare(`
+      UPDATE waitlist_entries SET status = ? WHERE id = ?
+    `).run(entry.status, entry.id);
+    if (result.changes !== 1) throw new DomainError('NOT_FOUND', 'Waitlist entry not found.');
+    return entry;
+  }
+
+  addWaitlistOffer(offer) {
+    this.#database.prepare(`
+      INSERT INTO waitlist_offers (
+        id, waitlist_entry_id, attendee_id, event_id, tier_id, quantity,
+        offered_at, expires_at, status, accepted_at, booking_reference
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      offer.id, offer.waitlistEntryId, offer.attendeeId, offer.eventId, offer.tierId,
+      offer.quantity, offer.offeredAt, offer.expiresAt, offer.status,
+      offer.acceptedAt ?? null, offer.bookingReference ?? null,
+    );
+    return offer;
+  }
+
+  getWaitlistOffer(id) {
+    const row = this.#database.prepare('SELECT * FROM waitlist_offers WHERE id = ?').get(id);
+    return row ? this.#waitlistOfferFromRow(row) : undefined;
+  }
+
+  #waitlistOfferFromRow(row) {
+    return {
+      id: row.id, waitlistEntryId: row.waitlist_entry_id, attendeeId: row.attendee_id,
+      eventId: row.event_id, tierId: row.tier_id, quantity: row.quantity,
+      offeredAt: row.offered_at, expiresAt: row.expires_at, status: row.status,
+      ...(row.accepted_at == null ? {} : { acceptedAt: row.accepted_at }),
+      ...(row.booking_reference == null ? {} : { bookingReference: row.booking_reference }),
+    };
+  }
+
+  saveWaitlistOffer(offer) {
+    const result = this.#database.prepare(`
+      UPDATE waitlist_offers SET status = ?, accepted_at = ?, booking_reference = ? WHERE id = ?
+    `).run(offer.status, offer.acceptedAt ?? null, offer.bookingReference ?? null, offer.id);
+    if (result.changes !== 1) throw new DomainError('NOT_FOUND', 'Waitlist offer not found.');
+    return offer;
+  }
+
+  listActiveWaitlistOffers(attendeeId, now) {
+    return this.#database.prepare(`
+      SELECT * FROM waitlist_offers
+      WHERE attendee_id = ? AND status = 'active' AND julianday(expires_at) > julianday(?)
+      ORDER BY offered_at, id
+    `).all(attendeeId, new Date(now).toISOString())
+      .map((row) => this.#waitlistOfferFromRow(row));
+  }
+
+  listExpiredWaitlistOffers(now) {
+    return this.#database.prepare(`
+      SELECT * FROM waitlist_offers
+      WHERE status = 'active' AND julianday(expires_at) <= julianday(?)
+      ORDER BY expires_at, id
+    `).all(new Date(now).toISOString())
+      .map((row) => this.#waitlistOfferFromRow(row));
   }
 
   close() {

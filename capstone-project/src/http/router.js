@@ -5,11 +5,13 @@ import { createAuthRoutes } from '../routes/auth.js';
 import { handleHealth } from '../routes/health.js';
 import { createBookingRoutes } from '../routes/bookings.js';
 import { createEventRoutes } from '../routes/events.js';
+import { createWaitlistRoutes } from '../routes/waitlist.js';
 import { BookingService } from '../services/booking-service.js';
 import { EventService } from '../services/event-service.js';
 import { LoginService } from '../services/login-service.js';
 import { SessionService } from '../services/session-service.js';
 import { SignupService } from '../services/signup-service.js';
+import { WaitlistService } from '../services/waitlist-service.js';
 import { sendJson, sendJsonError } from './responses.js';
 
 const ROUTES = new Map([
@@ -24,9 +26,11 @@ const DOMAIN_ERROR_STATUS = Object.freeze({
   BOOKING_NOT_FOUND: 404,
   SOLD_OUT: 409,
   INVALID_STATE: 409,
+  CHECKOUT_EXPIRED: 409,
   INVENTORY_MISMATCH: 409,
   DUPLICATE_TIER: 409,
   DUPLICATE_REFERENCE: 409,
+  DUPLICATE_WAITLIST_ENTRY: 409,
   DUPLICATE_EVENT: 409,
   DUPLICATE_EMAIL: 409,
   FORBIDDEN: 403,
@@ -98,6 +102,8 @@ export function createApiRouter(options = {}) {
     repository = new InMemoryRepository(),
     referenceGenerator,
     applicationOrigin,
+    clock = { now: () => Date.now() },
+    waitlistService: configuredWaitlistService,
   } = options;
   const isProduction = process.env.NODE_ENV === 'production';
   const environmentOrigin = process.env.APP_ORIGIN;
@@ -124,7 +130,9 @@ export function createApiRouter(options = {}) {
     ?? parsedEnvironmentOrigin?.origin
     ?? 'http://localhost:3000';
 
-  const bookingService = new BookingService(repository, { referenceGenerator });
+  const bookingService = new BookingService(repository, { referenceGenerator, clock });
+  const waitlistService = configuredWaitlistService
+    ?? new WaitlistService(repository, { clock, referenceGenerator });
   const sessionService = new SessionService(repository);
   const eventRoutes = createEventRoutes({
     eventService: new EventService(repository),
@@ -132,6 +140,7 @@ export function createApiRouter(options = {}) {
     sessionService,
   });
   const bookingRoutes = createBookingRoutes({ bookingService, sessionService });
+  const waitlistRoutes = createWaitlistRoutes({ waitlistService, sessionService });
   const authRoutes = createAuthRoutes({
     signupService: new SignupService(repository),
     loginService: new LoginService(repository),
@@ -180,6 +189,7 @@ export function createApiRouter(options = {}) {
       if (await authRoutes(req, res, path.pathname)) return true;
       if (await eventRoutes(req, res, path.pathname, url.searchParams)) return true;
       if (await bookingRoutes(req, res, path.pathname)) return true;
+      if (await waitlistRoutes(req, res, path.pathname)) return true;
     } catch (error) {
       if (!(error instanceof DomainError)) throw error;
       const status = DOMAIN_ERROR_STATUS[error.code];

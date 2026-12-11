@@ -59,6 +59,23 @@ export function createBookingRoutes({ bookingService, sessionService }) {
     }
 
     if (segments.length !== 4) return false;
+    if (segments[3] === 'refund-preview') {
+      if (req.method !== 'GET' && !head) {
+        sendJsonError(
+          res,
+          405,
+          'METHOD_NOT_ALLOWED',
+          'Method not allowed.',
+          { Allow: 'GET, HEAD' },
+          { head },
+        );
+        return true;
+      }
+      const user = requireAuthenticatedSession(req, sessionService).user;
+      const preview = await bookingService.previewRefund(segments[2], user);
+      sendJson(res, 200, { data: preview }, PRIVATE_HEADERS, { head });
+      return true;
+    }
     if (segments[3] === 'pay') {
       if (req.method !== 'POST') {
         sendJsonError(

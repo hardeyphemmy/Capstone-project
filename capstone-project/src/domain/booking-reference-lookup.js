@@ -23,6 +23,11 @@ export class BookingReferenceLookup {
     return [...this.#bookings.values()];
   }
 
+  restore(values) {
+    this.#bookings.clear();
+    for (const booking of values) this.#bookings.set(booking.reference, booking);
+  }
+
   has(reference) {
     return this.#bookings.has(reference);
   }

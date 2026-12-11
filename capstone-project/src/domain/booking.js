@@ -25,8 +25,12 @@ export function createBooking({
   tier,
   quantity,
   attendeeId = null,
+  createdAt,
+  expiresAt,
+  eventStartsAt,
   referenceLookup,
   referenceGenerator = randomUUID,
+  inventoryAlreadyReserved = false,
   reserveInventory = (_event, targetTier, amount) => reserveTickets(targetTier, amount),
   releaseInventory = (_event, targetTier, amount) => releaseTickets(targetTier, amount),
 } = {}) {
@@ -55,7 +59,7 @@ export function createBooking({
   if (typeof reserveInventory !== 'function' || typeof releaseInventory !== 'function') {
     throw new DomainError('VALIDATION', 'Inventory operations must be functions.');
   }
-  if (quantity > availableTickets(tier)) {
+  if (!inventoryAlreadyReserved && quantity > availableTickets(tier)) {
     throw new DomainError('SOLD_OUT', 'Not enough tickets remain in this tier.');
   }
 
@@ -82,21 +86,24 @@ export function createBooking({
     quantity,
     unitPriceKobo: tier.priceKobo,
     totalPriceKobo,
+    createdAt,
+    expiresAt,
+    eventStartsAt,
     status: 'pending',
   };
 
-  reserveInventory(event, tier, quantity);
+  if (!inventoryAlreadyReserved) reserveInventory(event, tier, quantity);
   try {
     referenceLookup.add(booking);
   } catch (error) {
-    releaseInventory(event, tier, quantity);
+    if (!inventoryAlreadyReserved) releaseInventory(event, tier, quantity);
     throw error;
   }
   bookingLookups.set(booking, referenceLookup);
   return booking;
 }
 
-export function cancelBooking(booking, tier, referenceLookup) {
+export function cancelBooking(booking, tier, referenceLookup, refundRecord) {
   const registeredLookup = referenceLookup === undefined
     ? booking && typeof booking === 'object' ? bookingLookups.get(booking) : undefined
     : referenceLookup;
@@ -109,11 +116,28 @@ export function cancelBooking(booking, tier, referenceLookup) {
   ) {
     throw new DomainError('BOOKING_NOT_FOUND', 'Only a registered canonical booking can be cancelled.');
   }
-  assertBookingCanTransition(booking, 'cancelled');
+  const targetState = booking.status === 'paid' ? 'refunded' : 'cancelled';
+  assertBookingCanTransition(booking, targetState);
   if (!tier || booking.tierId !== tier.id) {
     throw new DomainError('VALIDATION', 'The booking must be cancelled against its ticket tier.');
   }
+  if (targetState === 'refunded') {
+    if (
+      !refundRecord
+      || !Number.isSafeInteger(refundRecord.refundAmountKobo)
+      || refundRecord.refundAmountKobo < 0
+      || refundRecord.refundAmountKobo > booking.totalPriceKobo
+      || typeof refundRecord.refundedAt !== 'string'
+      || !Number.isFinite(Date.parse(refundRecord.refundedAt))
+    ) {
+      throw new DomainError('VALIDATION', 'A valid refund amount and timestamp are required.');
+    }
+  }
 
   releaseTickets(tier, booking.quantity);
-  return transitionBooking(booking, 'cancelled');
+  if (targetState === 'refunded') {
+    booking.refundAmountKobo = refundRecord.refundAmountKobo;
+    booking.refundedAt = refundRecord.refundedAt;
+  }
+  return transitionBooking(booking, targetState);
 }
