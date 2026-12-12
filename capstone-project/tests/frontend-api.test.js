@@ -103,6 +103,25 @@ test('current-user lookup restores a missing CSRF token and uses it for logout',
   });
 });
 
+test('concurrent current-user lookups share one CSRF token rotation', async () => {
+  const api = await loadApi();
+  const calls = [];
+  const responses = [
+    jsonResponse({ data: { user: { id: 'attendee-1', role: 'attendee' }, session: {} } }),
+    jsonResponse({ data: { user: { id: 'attendee-1', role: 'attendee' }, session: {} } }),
+    jsonResponse({ data: { csrfToken: 'd'.repeat(43) } }),
+  ];
+
+  await withFetch(async (url, options) => {
+    calls.push({ url, options });
+    return responses.shift();
+  }, async () => {
+    const users = await Promise.all([api.getCurrentUser(), api.getCurrentUser()]);
+    assert.deepEqual(users.map(({ id }) => id), ['attendee-1', 'attendee-1']);
+    assert.equal(calls.filter(({ url }) => url === '/api/auth/csrf').length, 1);
+  });
+});
+
 test('a 401 clears the in-memory CSRF token before the next authenticated mutation', async () => {
   const api = await loadApi();
   const calls = [];
@@ -172,5 +191,74 @@ test('network failures are reported as ApiErrors', async () => {
       api.getCurrentUser(),
       (error) => error instanceof api.ApiError && error.code === 'NETWORK',
     );
+  });
+});
+
+test('attendee booking APIs load bookings, preview refunds and cancel with CSRF', async () => {
+  const api = await loadApi();
+  const calls = [];
+  const token = 'b'.repeat(43);
+  const responses = [
+    jsonResponse({ data: { user: { id: 'attendee-1', role: 'attendee' }, session: {} } }),
+    jsonResponse({ data: { csrfToken: token } }),
+    jsonResponse({ data: [
+      { reference: 'PENDING-1', status: 'pending' },
+      { reference: 'PAID-0', status: 'paid' },
+    ] }),
+    jsonResponse({ data: { reference: 'PENDING-1', status: 'pending', refundAmountKobo: 0, refundPercent: 0 } }),
+    jsonResponse({ data: { reference: 'PENDING-1', status: 'cancelled' } }),
+    jsonResponse({ data: { reference: 'PAID-0', status: 'paid', refundAmountKobo: 0, refundPercent: 0 } }),
+    jsonResponse({ data: { reference: 'PAID-0', status: 'refunded', refundAmountKobo: 0 } }),
+  ];
+
+  await withFetch(async (url, options) => {
+    calls.push({ url, options });
+    return responses.shift();
+  }, async () => {
+    await api.getCurrentUser();
+    const bookings = await api.listMyBookings();
+    assert.deepEqual(bookings.map(({ status }) => status), ['pending', 'paid']);
+    assert.equal(calls[2].url, '/api/bookings/mine');
+    assert.equal(calls[2].options.method, 'GET');
+    assert.equal(calls[2].options.headers['X-CSRF-Token'], undefined);
+
+    const pendingPreview = await api.previewBookingCancellation('PENDING /1');
+    assert.equal(pendingPreview.refundAmountKobo, 0);
+    assert.equal(pendingPreview.refundPercent, 0);
+    assert.equal(calls[3].url, '/api/bookings/PENDING%20%2F1/refund-preview');
+    const pendingResult = await api.cancelBooking('PENDING /1');
+    assert.equal(pendingResult.status, 'cancelled');
+    assert.equal(calls[4].options.method, 'DELETE');
+    assert.equal(calls[4].options.headers['X-CSRF-Token'], token);
+
+    const noRefundPreview = await api.previewBookingCancellation('PAID-0');
+    assert.equal(noRefundPreview.refundAmountKobo, 0);
+    assert.equal(noRefundPreview.refundPercent, 0);
+    const refunded = await api.cancelBooking('PAID-0');
+    assert.equal(refunded.status, 'refunded');
+    assert.equal(refunded.refundAmountKobo, 0);
+  });
+});
+
+test('booking API preserves ownership and cancellation failures', async () => {
+  const api = await loadApi();
+  const calls = [];
+  const token = 'o'.repeat(43);
+  const responses = [
+    jsonResponse({ data: { user: { id: 'attendee-1', role: 'attendee' }, session: {} } }),
+    jsonResponse({ data: { csrfToken: token } }),
+    jsonResponse({ error: { code: 'FORBIDDEN', message: 'Booking not found.' } }, 403),
+    jsonResponse({ error: { code: 'INVALID_STATE', message: 'This booking cannot be cancelled.' } }, 409),
+  ];
+
+  await withFetch(async (url, options) => {
+    calls.push({ url, options });
+    return responses.shift();
+  }, async () => {
+    await api.getCurrentUser();
+    await assert.rejects(api.previewBookingCancellation('OTHER-OWNER'), { code: 'FORBIDDEN' });
+    await assert.rejects(api.cancelBooking('ALREADY-CANCELLED'), { code: 'INVALID_STATE' });
+    assert.equal(calls[3].options.method, 'DELETE');
+    assert.equal(calls[3].options.headers['X-CSRF-Token'], token);
   });
 });

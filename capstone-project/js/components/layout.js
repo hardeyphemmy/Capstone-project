@@ -5,8 +5,11 @@ import { ApiError, getCurrentUser, logout } from '../api.js';
 const NAV = [
   { href: '/index.html', label: 'Home', id: 'home' },
   { href: '/pages/explore.html', label: 'Explore', id: 'explore' },
+  { href: '/pages/my-tickets.html', label: 'My Tickets', id: 'tickets' },
   { href: '/index.html#organizers', label: 'For organizers', id: 'organizers' },
 ];
+
+const GUEST_NAV = NAV.filter((item) => item.id !== 'tickets');
 
 const ROLE_LABELS = Object.freeze({
   attendee: 'Attendee',
@@ -15,7 +18,7 @@ const ROLE_LABELS = Object.freeze({
 });
 
 const AUTHENTICATED_NAV = Object.freeze({
-  attendee: ['home', 'explore'],
+  attendee: ['home', 'explore', 'tickets'],
   organizer: ['home'],
   staff: ['home'],
 });
@@ -37,7 +40,7 @@ function buildHeader(active) {
       text: item.label,
     }),
   ));
-  renderLinks(NAV);
+  renderLinks(GUEST_NAV);
 
   const actions = el('div', { class: 'site-nav__actions' });
   const renderGuestActions = () => {

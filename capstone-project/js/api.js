@@ -22,6 +22,7 @@ export class ApiError extends Error {
 }
 
 let csrfToken;
+let csrfRecoveryPromise;
 const CSRF_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 async function apiRequest(path, { method = 'GET', body, csrf = false } = {}) {
@@ -378,8 +379,11 @@ export async function login(credentials) {
 }
 
 export async function recoverCsrfToken() {
-  const data = await apiRequest('/api/auth/csrf', { method: 'POST' });
-  rememberCsrfToken(data?.csrfToken);
+  if (csrfRecoveryPromise) return csrfRecoveryPromise;
+  csrfRecoveryPromise = apiRequest('/api/auth/csrf', { method: 'POST' })
+    .then((data) => rememberCsrfToken(data?.csrfToken))
+    .finally(() => { csrfRecoveryPromise = undefined; });
+  return csrfRecoveryPromise;
 }
 
 export async function getCurrentUser() {
@@ -389,6 +393,21 @@ export async function getCurrentUser() {
   }
   if (!csrfToken) await recoverCsrfToken();
   return data.user;
+}
+
+export async function listMyBookings() {
+  return apiRequest('/api/bookings/mine');
+}
+
+export async function previewBookingCancellation(reference) {
+  return apiRequest(`/api/bookings/${encodeURIComponent(reference)}/refund-preview`);
+}
+
+export async function cancelBooking(reference) {
+  return apiRequest(`/api/bookings/${encodeURIComponent(reference)}`, {
+    method: 'DELETE',
+    csrf: true,
+  });
 }
 
 export async function logout() {
