@@ -1,0 +1,35 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Staff Check-in | Gatherly</title>
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+  <link rel="stylesheet" href="/css/check-in.css" />
+</head>
+<body>
+  <main id="main" class="container">
+    <header class="page-head">
+      <h1>Staff check-in</h1>
+      <p>Validate an attendee's ticket at the event entrance.</p>
+    </header>
+
+    <section class="check-in">
+      <p id="check-in-message" role="status" aria-live="polite">
+        Loading staff access…
+      </p>
+      <form id="check-in-form">
+        <label for="qr-token">Ticket QR token</label>
+        <textarea id="qr-token" rows="4" required
+          placeholder="Paste the scanned QR token here"></textarea>
+        <button class="btn btn--dark" type="submit">Validate ticket</button>
+      </form>
+      <div id="check-in-result" aria-live="polite"></div>
+    </section>
+  </main>
+  <script type="module" src="/js/pages/check-in.js"></script>
+</body>
+</html>

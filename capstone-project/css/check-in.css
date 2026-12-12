@@ -1,0 +1,58 @@
+.check-in {
+  width: min(100%, 620px);
+  margin: 2rem auto;
+  padding: 1.5rem;
+  border: 1px solid var(--color-border, #ddd);
+  border-radius: 16px;
+  background: var(--color-surface, #fff);
+}
+
+.check-in form {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.check-in textarea {
+  width: 100%;
+  padding: 1rem;
+  border: 1px solid #bbb;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.check-in button {
+  justify-self: start;
+}
+
+.check-in__success {
+  margin-top: 1.5rem;
+  padding: 1rem;
+  border-radius: 10px;
+  background: #e8f7ed;
+}
+
+.check-in__error {
+  margin-top: 1rem;
+  color: #b42318;
+}
+
+.ticket-row__qr-list {
+  margin-top: 1rem;
+}
+
+.ticket-row__qr-item {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.75rem;
+  padding: 1rem;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+}
+
+.ticket-row__qr {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}

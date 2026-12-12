@@ -7,6 +7,7 @@ const NAV = [
   { href: '/pages/explore.html', label: 'Explore', id: 'explore' },
   { href: '/pages/my-tickets.html', label: 'My Tickets', id: 'tickets' },
   { href: '/index.html#organizers', label: 'For organizers', id: 'organizers' },
+{ href: '/pages/check-in.html', label: 'Check-in', id: 'check-in' },
 ];
 
 const GUEST_NAV = NAV.filter((item) => item.id !== 'tickets');
@@ -20,7 +21,7 @@ const ROLE_LABELS = Object.freeze({
 const AUTHENTICATED_NAV = Object.freeze({
   attendee: ['home', 'explore', 'tickets'],
   organizer: ['home'],
-  staff: ['home'],
+  staff: ['home', 'check-in'],
 });
 
 const ticketIcon = () => {

@@ -4,11 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>My tickets | Gatherly</title>
-    <meta name="description" content="View your bookings and manage eligible event cancellations." />
+    <meta
+      name="description"
+      content="View your bookings and manage eligible event cancellations."
+    />
     <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap"
+    />
     <link rel="stylesheet" href="/css/tokens.css" />
     <link rel="stylesheet" href="/css/base.css" />
     <link rel="stylesheet" href="/css/components.css" />
@@ -22,27 +28,52 @@
       </header>
       <section class="container tickets" aria-labelledby="tickets-title">
         <h2 class="visually-hidden" id="tickets-title">Your bookings</h2>
-        <p class="tickets__message" id="tickets-message" role="status" aria-live="polite">Loading your bookings…</p>
+        <p
+          class="tickets__message"
+          id="tickets-message"
+          role="status"
+          aria-live="polite"
+        >
+          Loading your bookings…
+        </p>
         <div class="tickets__list" id="booking-list" aria-busy="true"></div>
       </section>
     </main>
 
-    <dialog class="cancel-dialog" id="cancel-dialog" aria-labelledby="cancel-title" aria-describedby="cancel-description">
+    <dialog
+      class="cancel-dialog"
+      id="cancel-dialog"
+      aria-labelledby="cancel-title"
+      aria-describedby="cancel-description"
+    >
       <div class="cancel-dialog__content">
         <h2 id="cancel-title">Cancel this booking?</h2>
-        <p id="cancel-description">Review the refund before confirming. This action cannot be undone.</p>
+        <p id="cancel-description">
+          Review the refund before confirming. This action cannot be undone.
+        </p>
         <dl class="refund-preview">
-          <div><dt>Refund amount</dt><dd id="refund-amount"></dd></div>
-          <div><dt>Refund percentage</dt><dd id="refund-percent"></dd></div>
+          <div>
+            <dt>Refund amount</dt>
+            <dd id="refund-amount"></dd>
+          </div>
+          <div>
+            <dt>Refund percentage</dt>
+            <dd id="refund-percent"></dd>
+          </div>
         </dl>
         <p class="hint" id="refund-note"></p>
         <p class="cancel-dialog__error" id="cancel-error" role="alert"></p>
         <div class="cancel-dialog__actions">
-          <button class="btn btn--ghost" id="cancel-dismiss" type="button">Keep booking</button>
-          <button class="btn btn--dark" id="cancel-confirm" type="button">Confirm cancellation</button>
+          <button class="btn btn--ghost" id="cancel-dismiss" type="button">
+            Keep booking
+          </button>
+          <button class="btn btn--dark" id="cancel-confirm" type="button">
+            Confirm cancellation
+          </button>
         </div>
       </div>
     </dialog>
+    <script src="../js/vendor/qrcode.min.js"></script>
     <script type="module" src="/js/pages/my-tickets.js"></script>
   </body>
 </html>
